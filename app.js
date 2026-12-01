@@ -837,25 +837,44 @@
     $("#makeServer").onclick = createServerModal;
     $("#makeRoom").onclick = () => roomForm(false); $("#makeParty").onclick = () => roomForm(true);
   }
+  async function openCreatedSpace(channel, version, generation, finish) {
+    renderRoomList();
+    if (version !== identityVersion || generation !== modalGeneration) return;
+    closeModal(); const closedGeneration = modalGeneration;
+    await selectChannel(channel);
+    if (version === identityVersion && closedGeneration === modalGeneration && state.active === channel) finish?.();
+  }
   function createServerModal() {
     modal("Start your server", "Gather a community around the things you love. Every server starts with a text channel and a voice lounge.", `<form id="serverForm"><label>Server name<input id="serverName" required minlength="2" maxlength="42" placeholder="The late night club"></label><label>Server icon<select id="serverEmoji"><option>✳</option><option>🎮</option><option>🎨</option><option>🎧</option><option>🌱</option><option>🚀</option><option>📚</option></select></label><label>About this server<input id="serverDescription" maxlength="120" placeholder="What brings your people together?"></label><p id="serverError" class="auth-error" role="alert"></p><button class="submit-button">Create server</button></form>`);
-    $("#serverForm").onsubmit = async event => {
-      event.preventDefault(); const button = event.currentTarget.querySelector(".submit-button"); button.disabled = true; button.textContent = "Creating…";
+    const form = $("#serverForm"), button = form.querySelector(".submit-button"), errorNode = $("#serverError"), version = identityVersion, generation = modalGeneration;
+    let creating = false;
+    form.onsubmit = async event => {
+      event.preventDefault(); if (creating || version !== identityVersion || generation !== modalGeneration) return;
+      creating = true; button.disabled = true; button.textContent = "Creating…"; errorNode.textContent = "";
       try {
         const result = await api("/api/servers", { method: "POST", body: JSON.stringify({ name: $("#serverName").value.trim(), emoji: $("#serverEmoji").value, description: $("#serverDescription").value.trim(), guestId: state.guest.id }) });
-        state.servers = [result.server, ...state.servers.filter(server => server.id !== result.server.id)]; closeModal(); renderRoomList(); await selectChannel(result.server.channels[0].id); inviteCreated(result.server, result.inviteCode, "server");
-      } catch (error) { $("#serverError").textContent = error.message; button.disabled = false; button.textContent = "Create server"; }
+        if (version !== identityVersion) return;
+        state.servers = [result.server, ...state.servers.filter(server => server.id !== result.server.id)];
+        await openCreatedSpace(result.server.channels[0].id, version, generation, () => inviteCreated(result.server, result.inviteCode, "server"));
+      } catch (error) { if (version === identityVersion && generation === modalGeneration && form.isConnected) errorNode.textContent = error.message; }
+      finally { creating = false; button.disabled = false; button.textContent = "Create server"; }
     };
   }
   function addServerChannelModal(serverId) {
     const server = state.servers.find(item => item.id === serverId); if (!server) return;
     modal(`Add a channel to ${server.name}`, "Text channels are for messages. Voice channels open the live voice room.", `<form id="serverChannelForm"><label>Channel name<input id="serverChannelName" required maxlength="40" placeholder="general-chat"></label><label>Channel type<select id="serverChannelType"><option value="text"># Text</option><option value="voice">◖ Voice</option></select></label><p id="serverChannelError" class="auth-error" role="alert"></p><button class="submit-button">Add channel</button></form>`);
-    $("#serverChannelForm").onsubmit = async event => {
-      event.preventDefault(); const button = event.currentTarget.querySelector(".submit-button"); button.disabled = true;
+    const form = $("#serverChannelForm"), button = form.querySelector(".submit-button"), errorNode = $("#serverChannelError"), version = identityVersion, generation = modalGeneration;
+    let creating = false;
+    form.onsubmit = async event => {
+      event.preventDefault(); if (creating || version !== identityVersion || generation !== modalGeneration) return;
+      creating = true; button.disabled = true; errorNode.textContent = "";
       try {
         const result = await api("/api/servers/channels", { method: "POST", body: JSON.stringify({ serverId, name: $("#serverChannelName").value.trim(), type: $("#serverChannelType").value, guestId: state.guest.id }) });
-        state.servers = state.servers.map(item => item.id === serverId ? result.server : item); closeModal(); renderRoomList(); await selectChannel(result.channel.id);
-      } catch (error) { $("#serverChannelError").textContent = error.message; button.disabled = false; }
+        if (version !== identityVersion) return;
+        state.servers = state.servers.map(item => item.id === serverId ? result.server : item);
+        await openCreatedSpace(result.channel.id, version, generation);
+      } catch (error) { if (version === identityVersion && generation === modalGeneration && form.isConnected) errorNode.textContent = error.message; }
+      finally { creating = false; button.disabled = false; }
     };
   }
   async function inviteToServer(serverId) {
@@ -864,14 +883,19 @@
   }
   function roomForm(isParty) {
     modal(isParty ? "Start a party." : "Start a community room.", "Give people a good reason to join the conversation.", `<form id="roomForm"><label>Name<input id="roomName" required minlength="2" maxlength="42" placeholder="${isParty ? "Friday night crew" : "Book lovers unite"}"></label><label>Conversation starter<input id="roomTopic" maxlength="100" placeholder="What should people talk about?"></label><p id="roomError" class="auth-error" role="alert"></p><button class="submit-button">Create ${isParty ? "party" : "room"} →</button></form>`);
-    $("#roomForm").onsubmit = async event => {
-      event.preventDefault(); const form = event.currentTarget, button = form.querySelector("button"), errorNode = $("#roomError"); button.disabled = true; errorNode.textContent = "";
+    const form = $("#roomForm"), button = form.querySelector("button"), errorNode = $("#roomError"), version = identityVersion, generation = modalGeneration;
+    let creating = false;
+    form.onsubmit = async event => {
+      event.preventDefault(); if (creating || version !== identityVersion || generation !== modalGeneration) return;
+      creating = true; button.disabled = true; errorNode.textContent = "";
       try {
         const result = await api(isParty ? "/api/parties" : "/api/rooms", { method: "POST", body: JSON.stringify({ name: $("#roomName").value.trim(), topic: $("#roomTopic").value.trim(), owner: name(), guestId: state.guest.id }) });
-        if (isParty) state.parties.unshift(result.room); else state.rooms.unshift(result.room);
-        closeModal(); await selectChannel(result.room.id);
-        if (isParty) inviteCreated(result.room, result.inviteCode); else toast("Your room is open to everyone.");
-      } catch (error) { if (form.isConnected) errorNode.textContent = error.message; button.disabled = false; }
+        if (version !== identityVersion) return;
+        if (isParty) state.parties = [result.room, ...state.parties.filter(item => item.id !== result.room.id)];
+        else state.rooms = [result.room, ...state.rooms.filter(item => item.id !== result.room.id)];
+        await openCreatedSpace(result.room.id, version, generation, () => isParty ? inviteCreated(result.room, result.inviteCode) : toast("Your room is open to everyone."));
+      } catch (error) { if (version === identityVersion && generation === modalGeneration && form.isConnected) errorNode.textContent = error.message; }
+      finally { creating = false; button.disabled = false; }
     };
   }
   function packInvite(data) { return btoa(unescape(encodeURIComponent(JSON.stringify(data)))).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/g, ""); }

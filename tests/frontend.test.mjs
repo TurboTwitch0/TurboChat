@@ -8,7 +8,7 @@ const source = await readFile(new URL("../app.js", import.meta.url), "utf8");
 const entry = "bind(); renderMessages(); updateIdentity(); start();";
 assert.ok(source.includes(entry), "The test harness must replace only the application startup.");
 // Expose functions in the test-only copy; production does not export internals.
-const testSource = source.replace(entry, "globalThis.app = { state, drafts, openRoomDirectory, setMemberPanel, formatMessageText, insertComposerEmoji, emojiPicker, toggleReaction, copyMessage, canManageParty, partyDeletionModal, accountDeletionModal, profileModal, replyDrafts, startReply, cancelReply, jumpToMessage, renderMessage, chooseDrafts, addMessage, setView, renderRoomList, saveDraft, restoreDraft, selectChannel, pollUpdates, sendMessage, receiveLiveEvent, typingPeers, bind, renderMessages, renderVoice, setConnected, loadChannel, bootstrap, scrollBehavior, renderShowcase, selectShowcase, showcaseKeydown, messageFollow, scrollToLatest, scheduleBottomScroll, handleFeedScroll, pauseMessageFollow, initMessageScrolling, enterMessageRoom, visibleMessages, hideWorldHistory, restoreWorldHistory, api, authModal, refreshIdentity, start, signOut, roomForm, inviteGeneral, inviteCreated };");
+const testSource = source.replace(entry, "globalThis.app = { state, drafts, openRoomDirectory, setMemberPanel, formatMessageText, insertComposerEmoji, emojiPicker, toggleReaction, copyMessage, canManageParty, partyDeletionModal, accountDeletionModal, profileModal, replyDrafts, startReply, cancelReply, jumpToMessage, renderMessage, chooseDrafts, addMessage, setView, renderRoomList, saveDraft, restoreDraft, selectChannel, pollUpdates, sendMessage, receiveLiveEvent, typingPeers, bind, renderMessages, renderVoice, setConnected, loadChannel, bootstrap, scrollBehavior, renderShowcase, selectShowcase, showcaseKeydown, messageFollow, scrollToLatest, scheduleBottomScroll, handleFeedScroll, pauseMessageFollow, initMessageScrolling, enterMessageRoom, visibleMessages, hideWorldHistory, restoreWorldHistory, api, authModal, refreshIdentity, start, signOut, roomForm, createServerModal, addServerChannelModal, closeModal, inviteGeneral, inviteCreated };");
 
 // Response metadata is a fixture-only wrapper; application payloads stay unchanged.
 const mockHttp = (data, options = {}) => ({ fixtureResponse: { data, status: 200, ...options } });
@@ -572,6 +572,137 @@ test("creating a room or party opens its chat while preserving the active call a
     assert.ok(requests.some(record => record.url.pathname === "/api/messages" && record.url.searchParams.get("channel") === created.id));
     assert.equal(element("#chatView").classList.contains("hidden"), false);
     if (isParty) assert.match(element("#modalRoot").innerHTML, /Invite someone to A new conversation/);
+  }
+});
+
+test("a completed creation preserves a newer dialog and does not pull the user into a dismissed conversation", async () => {
+  for (const isParty of [false, true]) {
+    const response = deferred(), started = deferred();
+    const created = { id: isParty ? "late-party" : "late-room", name: "Delayed conversation", type: isParty ? "party" : "channel" };
+    const { app, element, requests } = fixture({ request(record) {
+      if (record.url.pathname === (isParty ? "/api/parties" : "/api/rooms")) { started.resolve(); return response.promise; }
+    } });
+    app.chooseDrafts(null); app.state.view = "chat";
+    app.roomForm(isParty); element("#roomName").value = created.name;
+    const form = element("#roomForm"), creating = form.onsubmit({ preventDefault() {}, currentTarget: form });
+    await started.promise;
+    app.closeModal(); app.inviteGeneral();
+    const newerDialog = element("#modalRoot").innerHTML;
+    response.resolve({ room: created, inviteCode: "synthetic-invite" }); await creating;
+    assert.equal(element("#modalRoot").innerHTML, newerDialog, "A late creation must not replace the next dialog");
+    assert.equal(app.state.active, "global");
+    assert.equal((isParty ? app.state.parties : app.state.rooms)[0].id, created.id, "An accepted creation stays available to its current identity");
+    assert.equal(requests.some(record => record.url.pathname === "/api/messages"), false, "A dismissed creation must not navigate");
+  }
+});
+
+test("room and party creations from an earlier identity cannot leak into the current session", async () => {
+  for (const isParty of [false, true]) {
+    const response = deferred(), started = deferred();
+    const { app, element } = fixture({ request(record) {
+      if (record.url.pathname === (isParty ? "/api/parties" : "/api/rooms")) { started.resolve(); return response.promise; }
+    } });
+    app.chooseDrafts(null); app.roomForm(isParty); element("#roomName").value = "Old identity conversation";
+    const form = element("#roomForm"), creating = form.onsubmit({ preventDefault() {}, currentTarget: form });
+    await started.promise;
+    app.closeModal(); await app.refreshIdentity({ id: "different-account", name: "Different account" }, true);
+    app.inviteGeneral(); const newerDialog = element("#modalRoot").innerHTML;
+    response.resolve({ room: { id: "old-identity-space", name: "Old identity conversation", type: isParty ? "party" : "channel" }, inviteCode: "old-code" });
+    await creating;
+    assert.equal(app.state.active, "global"); assert.equal(app.state.rooms.length, 0); assert.equal(app.state.parties.length, 0);
+    assert.equal(element("#modalRoot").innerHTML, newerDialog);
+    assert.equal(app.state.profile.id, "different-account");
+  }
+});
+
+test("server and channel creation results respect dismissal and identity changes", async () => {
+  for (const channel of [false, true]) for (const changeIdentity of [false, true]) {
+    const response = deferred(), started = deferred();
+    const original = { id: "existing-server", name: "Existing server", channels: [{ id: "existing-text", name: "Existing text", type: "text" }] };
+    const createdChannel = { id: "new-server-text", name: "New text", type: "text" };
+    const createdServer = { id: channel ? original.id : "created-server", name: "Created server", channels: [...(channel ? original.channels : []), createdChannel] };
+    const endpoint = channel ? "/api/servers/channels" : "/api/servers";
+    const { app, element, requests } = fixture({ request(record) {
+      if (record.url.pathname === endpoint) { started.resolve(); return response.promise; }
+    } });
+    app.chooseDrafts(null); app.state.servers = [original];
+    if (channel) app.addServerChannelModal(original.id); else app.createServerModal();
+    element(channel ? "#serverChannelName" : "#serverName").value = "Created name";
+    const form = element(channel ? "#serverChannelForm" : "#serverForm"), creating = form.onsubmit({ preventDefault() {}, currentTarget: form });
+    await started.promise; app.closeModal();
+    if (changeIdentity) await app.refreshIdentity({ id: "new-creation-account", name: "New account" }, true);
+    app.inviteGeneral(); const newerDialog = element("#modalRoot").innerHTML;
+    response.resolve({ server: createdServer, channel: createdChannel, inviteCode: "synthetic-server-code" }); await creating;
+    assert.equal(element("#modalRoot").innerHTML, newerDialog); assert.equal(app.state.active, "global");
+    assert.equal(app.state.servers.length, changeIdentity ? 0 : channel ? 1 : 2);
+    if (!changeIdentity) assert.ok(app.state.servers.some(server => server.channels.some(item => item.id === createdChannel.id)));
+    assert.equal(requests.some(record => record.url.pathname === "/api/messages"), false);
+  }
+});
+
+test("space creations reject duplicate submissions and keep late failures out of replacement forms", async () => {
+  for (const kind of ["room", "party", "server", "channel"]) {
+    const response = deferred(), started = deferred();
+    const endpoint = { room: "/api/rooms", party: "/api/parties", server: "/api/servers", channel: "/api/servers/channels" }[kind];
+    const { app, element, requests } = fixture({ request(record) {
+      if (record.url.pathname === endpoint) { started.resolve(); return response.promise; }
+    } });
+    app.chooseDrafts(null); app.state.servers = [{ id: "server-for-channel", name: "Existing server", channels: [] }];
+    const open = () => kind === "server" ? app.createServerModal() : kind === "channel" ? app.addServerChannelModal("server-for-channel") : app.roomForm(kind === "party");
+    const formId = kind === "server" ? "#serverForm" : kind === "channel" ? "#serverChannelForm" : "#roomForm";
+    const nameId = kind === "server" ? "#serverName" : kind === "channel" ? "#serverChannelName" : "#roomName";
+    const errorId = kind === "server" ? "#serverError" : kind === "channel" ? "#serverChannelError" : "#roomError";
+    open(); element(nameId).value = "Original name";
+    const form = element(formId), submit = form.onsubmit;
+    const creating = submit({ preventDefault() {}, currentTarget: form }); await started.promise;
+    await submit({ preventDefault() {}, currentTarget: form });
+    assert.equal(requests.filter(record => record.url.pathname === endpoint).length, 1, "Only one creation may be in flight per form");
+    app.closeModal(); open(); element(nameId).value = "Replacement form name";
+    response.resolve(mockHttp({ error: "Old creation failed" }, { status: 400 })); await creating;
+    assert.equal(element(errorId).textContent, ""); assert.equal(element(nameId).value, "Replacement form name");
+    await submit({ preventDefault() {}, currentTarget: form });
+    assert.equal(requests.filter(record => record.url.pathname === endpoint).length, 1, "A detached handler cannot submit a replacement form's fields");
+  }
+});
+
+test("a creation invitation does not replace a dialog opened while its conversation loads", async () => {
+  for (const server of [false, true]) {
+    const history = deferred(), started = deferred();
+    const created = { id: "created-space", name: "Created space", type: "party", channels: [{ id: "created-space-text", name: "Text", type: "text" }] };
+    const expectedChannel = server ? created.channels[0].id : created.id;
+    const { app, element } = fixture({ request(record) {
+      if (record.url.pathname === (server ? "/api/servers" : "/api/parties")) return server ? { server: created, inviteCode: "code" } : { room: created, inviteCode: "code" };
+      if (record.url.pathname === "/api/messages") { started.resolve(); return history.promise; }
+    } });
+    app.chooseDrafts(null);
+    if (server) app.createServerModal(); else app.roomForm(true);
+    element(server ? "#serverName" : "#roomName").value = created.name;
+    const form = element(server ? "#serverForm" : "#roomForm"), creating = form.onsubmit({ preventDefault() {}, currentTarget: form });
+    await started.promise; assert.equal(app.state.active, expectedChannel);
+    app.inviteGeneral(); const newerDialog = element("#modalRoot").innerHTML;
+    history.resolve({ messages: [] }); await creating;
+    assert.equal(element("#modalRoot").innerHTML, newerDialog);
+  }
+});
+
+test("successful server and channel creations still open the accepted destination", async () => {
+  for (const isChannel of [false, true]) {
+    const original = { id: "original-server", name: "Original server", channels: [{ id: "original-text", name: "Original text", type: "text" }] };
+    const channel = { id: "accepted-text", name: "Accepted text", type: "text" };
+    const server = { id: isChannel ? original.id : "accepted-server", name: "Accepted server", channels: isChannel ? [...original.channels, channel] : [channel] };
+    const endpoint = isChannel ? "/api/servers/channels" : "/api/servers";
+    const { app, element, requests } = fixture({ request: record => record.url.pathname === endpoint ? { server, channel, inviteCode: "accepted-code" } : undefined });
+    app.chooseDrafts(null); app.state.servers = [original]; app.state.view = "discover";
+    element("#messageInput").value = "Keep original World draft";
+    if (isChannel) app.addServerChannelModal(original.id); else app.createServerModal();
+    element(isChannel ? "#serverChannelName" : "#serverName").value = "Accepted name";
+    const form = element(isChannel ? "#serverChannelForm" : "#serverForm");
+    await form.onsubmit({ preventDefault() {}, currentTarget: form });
+    assert.equal(app.state.active, channel.id); assert.equal(app.state.view, "chat");
+    assert.equal(app.drafts.global, "Keep original World draft");
+    assert.ok(requests.some(record => record.url.pathname === "/api/messages" && record.url.searchParams.get("channel") === channel.id));
+    if (isChannel) assert.equal(element("#modalRoot").innerHTML, "");
+    else assert.match(element("#modalRoot").innerHTML, /Invite someone to Accepted server/);
   }
 });
 
