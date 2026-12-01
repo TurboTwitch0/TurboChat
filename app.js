@@ -273,12 +273,13 @@
     $("#messageInput").setAttribute("aria-describedby", reply ? "replyUser replyText" : "draftHint");
   }
   function startReply(id) {
+    if (!draftsResolved) return;
     if (!state.replySupport) return toast("Quoted replies are not available on this server yet. You can still send regular messages.");
     const item = visibleMessages(state.active).find(message => message.id === id && !message.pending && !message.failed);
     const reply = replySnapshot(item); if (!reply) return;
     replyDrafts[state.active] = reply; save(); renderReplyPreview(); $("#messageInput").focus();
   }
-  function cancelReply() { delete replyDrafts[state.active]; save(); updateComposer(); $("#messageInput").focus(); }
+  function cancelReply() { if (!draftsResolved) return; delete replyDrafts[state.active]; save(); updateComposer(); $("#messageInput").focus(); }
   function jumpToMessage(id) {
     const target = [...$("#messages").querySelectorAll("[data-message-id]")].find(item => item.dataset.messageId === id);
     if (!target) {
@@ -627,7 +628,7 @@
   function renderTyping() { const names = [...typingPeers.entries()].filter(([key]) => !key.endsWith(":timer")).map(([, value]) => value); $("#typingIndicator").textContent = names.length ? `${names.slice(0, 2).join(", ")}${names.length > 2 ? ` and ${names.length - 2} others` : names.length === 1 ? " is" : " are"} typing…` : ""; }
   function sendTyping(typing) { if (localTyping === typing) return; localTyping = typing; api("/api/typing", { method: "POST", body: JSON.stringify({ channel: state.active, typing, guestId: state.guest.id, guestName: name() }) }).catch(() => {}); }
   async function sendMessage(value, retryId = "", withoutReply = false) {
-    const content = value.trim(); if (!content || !state.connected) return;
+    const content = value.trim(); if (!content || !state.connected || !draftsResolved) return;
     if (content.length > 700) return toast("Use 700 characters or fewer to send.");
     const channel = state.active, version = identityVersion;
     const retry = retryId && (state.messages[channel] || []).find(item => item.id === retryId);
@@ -1724,7 +1725,7 @@
     document.addEventListener("keydown", e => {
       if (accountBusy) { if (e.key === "Tab") { e.preventDefault(); $(".modal")?.focus(); } return; }
       if (e.isComposing) return;
-      if (e.key === "Escape" && !$(".modal") && replyDrafts[state.active]) { e.preventDefault(); cancelReply(); return; }
+      if (e.key === "Escape" && draftsResolved && !$(".modal") && replyDrafts[state.active]) { e.preventDefault(); cancelReply(); return; }
       if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "k") { e.preventDefault(); search(); }
       if (e.key === "Escape") { closeModal(); state.voiceMobileOpen = false; renderVoice(); }
       if (e.key === "Tab" && $(".modal")) { const controls = $$(".modal button:not([disabled]), .modal input:not([disabled]), .modal select:not([disabled]), .modal textarea:not([disabled]), .modal a[href]").filter(item => item.getClientRects().length); const first = controls[0], last = controls.at(-1); if (e.shiftKey && document.activeElement === first) { e.preventDefault(); last?.focus(); } else if (!e.shiftKey && document.activeElement === last) { e.preventDefault(); first?.focus(); } }

@@ -233,6 +233,104 @@ function fixture({ storage = new Map(), request = () => undefined, reducedMotion
   return { app: context.app, element, requests, timers, timerDelays, intervals, storage, listeners, frames, flushFrames, resize, historyChanges, windowEvent: (type, event) => dispatch(windowListeners, type, event), fontEvent: type => dispatch(fontListeners, type), finishFonts: async () => { fontReady.resolve(); await fontReady.promise; } };
 }
 
+test("pending identity Escape cannot erase saved account replies or text before ownership is confirmed", async () => {
+  const me = deferred(), started = deferred();
+  const oldDrafts = { global: "Fabricated account World text", music: "Fabricated account music text" };
+  const oldReplies = {
+    global: { id: "fabricated-world-reply", user: "Saved person", text: "Saved World reply" },
+    music: { id: "fabricated-music-reply", user: "Saved person", text: "Saved music reply" }
+  };
+  const storage = new Map([["orbit.chat.v3", JSON.stringify({ guest: { id: "escape-guest", name: "Guest" }, active: "global", view: "chat", draftIdentity: "user-escape-account", drafts: oldDrafts, draftsByIdentity: { "user-escape-account": oldDrafts }, replyDrafts: oldReplies, replyDraftsByIdentity: { "user-escape-account": oldReplies } })]]);
+  const { app, element, listeners } = fixture({ storage, request(record) {
+    if (record.url.pathname === "/api/me") { started.resolve(); return me.promise; }
+  } });
+  app.bind(); const startup = app.start(); await started.promise;
+  for (const channel of ["global", "music", "global", "travel", "music"]) {
+    await app.selectChannel(channel);
+    listeners.get("keydown")({ key: "Escape", preventDefault() {} });
+    const saved = JSON.parse(storage.get("orbit.chat.v3"));
+    assert.deepEqual(saved.replyDraftsByIdentity["user-escape-account"], oldReplies, "Escape must not mutate an unverified account's saved replies");
+    assert.deepEqual(saved.draftsByIdentity["user-escape-account"], oldDrafts);
+    assert.equal(element("#messageInput").value, "");
+    assert.equal(element("#replyPreview").classList.contains("hidden"), true);
+  }
+  me.resolve({ user: null }); await startup;
+  app.chooseDrafts({ id: "escape-account" });
+  assert.equal(element("#messageInput").value, oldDrafts.music);
+  assert.equal(app.replyDrafts.music.id, "fabricated-music-reply");
+});
+
+test("pending identity reply cancellation cannot change any owner's book or become a deferred cancellation", async () => {
+  for (const profile of [{ id: "cancel-old", name: "Saved account" }, { id: "cancel-other", name: "Other account" }, null]) {
+    const me = deferred(), started = deferred(), guestId = "cancel-guest";
+    const owners = ["user-cancel-old", "user-cancel-other", `guest-${guestId}`];
+    const books = Object.fromEntries(owners.map(owner => [owner, { global: `${owner} saved World text`, music: `${owner} saved music text` }]));
+    const replies = Object.fromEntries(owners.map(owner => [owner, {
+      global: { id: `${owner}-world-reply`, user: "Fabricated person", text: `${owner} World reply` },
+      music: { id: `${owner}-music-reply`, user: "Fabricated person", text: `${owner} music reply` }
+    }]));
+    const storage = new Map([["orbit.chat.v3", JSON.stringify({ guest: { id: guestId, name: "Guest" }, active: "global", view: "chat", draftIdentity: "user-cancel-old", drafts: books["user-cancel-old"], draftsByIdentity: books, replyDrafts: replies["user-cancel-old"], replyDraftsByIdentity: replies })]]);
+    const { app, element, listeners } = fixture({ storage, request(record) {
+      if (record.url.pathname === "/api/me") { started.resolve(); return me.promise; }
+    } });
+    app.bind(); const startup = app.start(); await started.promise;
+    for (const channel of ["global", "music", "global", "music"]) {
+      await app.selectChannel(channel);
+      const waiting = `New ${channel} text while connecting`;
+      element("#messageInput").value = waiting; app.saveDraft();
+      app.cancelReply();
+      assert.equal(element("#messageInput").value, waiting, "Cancel cannot drop newly typed text while ownership is pending");
+      assert.equal(element("#replyPreview").classList.contains("hidden"), true);
+      const saved = JSON.parse(storage.get("orbit.chat.v3"));
+      assert.deepEqual(saved.draftsByIdentity, books);
+      assert.deepEqual(saved.replyDraftsByIdentity, replies);
+    }
+    me.resolve({ user: profile }); await startup;
+    const owner = profile ? `user-${profile.id}` : `guest-${guestId}`;
+    assert.equal(element("#messageInput").value, `${books[owner].music}\n\nNew music text while connecting`);
+    assert.equal(app.replyDrafts.music.id, `${owner}-music-reply`, "A hidden reply must not be cancelled later merely because Escape/cancel ran before ownership was known");
+    assert.equal(element("#replyPreview").classList.contains("hidden"), false);
+    const textBeforeCancel = element("#messageInput").value;
+    let prevented = false;
+    listeners.get("keydown")({ key: "Escape", preventDefault() { prevented = true; } });
+    assert.equal(prevented, true); assert.equal(app.replyDrafts.music, undefined);
+    assert.equal(element("#messageInput").value, textBeforeCancel);
+    assert.equal(app.replyDrafts.global.id, `${owner}-world-reply`);
+    const saved = JSON.parse(storage.get("orbit.chat.v3"));
+    for (const untouched of owners.filter(candidate => candidate !== owner)) {
+      assert.deepEqual(saved.draftsByIdentity[untouched], books[untouched]);
+      assert.deepEqual(saved.replyDraftsByIdentity[untouched], replies[untouched]);
+    }
+    assert.equal(saved.replyDraftsByIdentity[owner].music, undefined);
+    assert.equal(saved.replyDraftsByIdentity[owner].global.id, `${owner}-world-reply`);
+  }
+});
+
+test("pending identity blocks direct reply and send actions even if connection and capability flags are ready", async () => {
+  const me = deferred(), started = deferred();
+  const oldDrafts = { global: "Saved account text before action" };
+  const oldReplies = { global: { id: "saved-reply-before-action", user: "Saved person", text: "Saved reply before action" } };
+  const storage = new Map([["orbit.chat.v3", JSON.stringify({ guest: { id: "action-guest", name: "Guest" }, active: "global", view: "chat", draftIdentity: "user-action-account", drafts: oldDrafts, draftsByIdentity: { "user-action-account": oldDrafts }, replyDrafts: oldReplies, replyDraftsByIdentity: { "user-action-account": oldReplies } })]]);
+  const { app, element, requests } = fixture({ storage, request(record) {
+    if (record.url.pathname === "/api/me") { started.resolve(); return me.promise; }
+  } });
+  const startup = app.start(); await started.promise;
+  app.state.connected = true; app.state.replySupport = true;
+  app.state.messages.global = [{ id: "fabricated-live-reply", user: "Another fabricated person", text: "A live message available while connecting" }];
+  element("#messageInput").value = "Keep pending text before actions"; app.saveDraft();
+  app.startReply("fabricated-live-reply");
+  await app.sendMessage(element("#messageInput").value);
+  assert.equal(requests.some(record => record.method === "POST" && record.url.pathname === "/api/messages"), false);
+  assert.equal(element("#messageInput").value, "Keep pending text before actions");
+  assert.equal(element("#replyPreview").classList.contains("hidden"), true);
+  const saved = JSON.parse(storage.get("orbit.chat.v3"));
+  assert.deepEqual(saved.draftsByIdentity["user-action-account"], oldDrafts);
+  assert.deepEqual(saved.replyDraftsByIdentity["user-action-account"], oldReplies);
+  me.resolve({ user: { id: "action-account", name: "Saved account" } }); await startup;
+  assert.equal(element("#messageInput").value, `${oldDrafts.global}\n\nKeep pending text before actions`);
+  assert.equal(app.replyDrafts.global.id, "saved-reply-before-action");
+});
+
 test("pending identity room switches cannot expose or delete saved account drafts", async () => {
   const me = deferred(), started = deferred();
   const accountDrafts = { global: "Fabricated saved World draft", music: "Fabricated saved music draft", travel: "Fabricated saved travel draft" };
@@ -443,7 +541,7 @@ test("an unconfirmed send retains its text, warns about delivery, and never retr
   const { app, element, requests, timers, timerDelays } = fixture({ request(record) {
     if (record.url.pathname === "/api/messages" && record.method === "POST") { started.resolve(); return stalled.promise; }
   } });
-  app.state.connected = true; app.state.loading = false; app.state.view = "chat";
+  app.chooseDrafts(null); app.state.connected = true; app.state.loading = false; app.state.view = "chat";
   element("#messageInput").value = "Keep this unconfirmed message";
   const send = app.sendMessage(element("#messageInput").value); await started.promise;
   element("#messageInput").value = "A newer draft"; app.saveDraft();
@@ -888,7 +986,7 @@ test("sending while reading history resumes following through optimistic and acc
   const { app, element, flushFrames } = fixture({ request(record) {
     if (record.url.pathname === "/api/messages" && record.method === "POST") return response.promise;
   } });
-  app.bind(); app.state.loading = false; app.state.view = "chat"; app.state.connected = true;
+  app.chooseDrafts(null); app.bind(); app.state.loading = false; app.state.view = "chat"; app.state.connected = true;
   const feed = element("#messages"); feed.scrollHeight = 6000; feed.clientHeight = 600;
   app.renderMessages(); flushFrames();
   feed.dispatchEvent({ type: "wheel", deltaY: -100 }); feed.scrollTop = 500; feed.dispatchEvent({ type: "scroll" });
@@ -1010,7 +1108,7 @@ test("World history controls are room-scoped and describe tab-only hiding when s
 
 test("reply actions use visible message identities after earlier World history is hidden", () => {
   const { app, element, listeners, requests } = fixture();
-  app.bind(); app.state.loading = false; app.state.view = "chat";
+  app.chooseDrafts(null); app.bind(); app.state.loading = false; app.state.view = "chat";
   app.state.messages.global = [{ id: "hidden-reply", user: "Earlier person", text: "Earlier text", createdAt: "2026-10-27T12:00:00Z" }];
   app.hideWorldHistory();
   app.state.messages.global.push({ id: "visible-reply", user: "New person", text: "A new thought", createdAt: "2026-10-27T12:00:01Z" });
@@ -2155,7 +2253,7 @@ test("live delivery confirmation removes its optimistic row even when the HTTP r
   const { app, element, requests } = fixture({ deliverySupport: true, request(record) {
     if (record.url.pathname === "/api/messages" && record.method === "POST") { started.resolve(); return pending.promise; }
   } });
-  app.state.connected = true; app.state.loading = false; app.state.view = "chat";
+  app.chooseDrafts(null); app.state.connected = true; app.state.loading = false; app.state.view = "chat";
   const sending = app.sendMessage("The server already has this"); await started.promise;
   const write = requests.find(record => record.method === "POST" && record.url.pathname === "/api/messages");
   element("#messageInput").value = "Keep this next message"; app.saveDraft();
@@ -2174,7 +2272,7 @@ test("a history refresh reconciles failed delivery without merging separate iden
     confirmed.push({ id: `stored-${confirmed.length}`, text: record.body.text, clientMessageId: record.body.clientMessageId, userId: "", registered: false });
     throw new TypeError("Response lost");
   } });
-  app.state.connected = true; app.state.loading = false;
+  app.chooseDrafts(null); app.state.connected = true; app.state.loading = false;
   await app.sendMessage("Repeat these exact words"); assert.equal(app.state.messages.global[0].failed, true);
   await app.loadChannel("global"); assert.equal(app.state.messages.global.length, 1); assert.equal(app.state.messages.global[0].failed, undefined);
   assert.equal(element("#toast").classList.contains("show"), false);
@@ -2218,7 +2316,7 @@ test("delivery IDs are sent only when the API advertises support", async () => {
       if (record.url.pathname === "/api/bootstrap") return { messages: [], features: supported ? { messageDeliveryIds: true } : {} };
       if (record.url.pathname === "/api/messages" && record.method === "POST") return { message: { id: "accepted", text: record.body.text } };
     } });
-    await app.bootstrap(); app.state.connected = true; await app.sendMessage("Compatible ordinary message");
+    app.chooseDrafts(null); await app.bootstrap(); app.state.connected = true; await app.sendMessage("Compatible ordinary message");
     const write = requests.find(record => record.method === "POST" && record.url.pathname === "/api/messages");
     assert.equal(typeof write.body.clientMessageId, supported ? "string" : "undefined");
   }
@@ -2257,7 +2355,7 @@ test("polling reconciles delivery after both retained events and a pruned event 
       if (record.url.pathname === "/api/updates") return { events: eventRetained ? [{ type: "message", channel: "global", message: confirmed }] : [], members: [], nextSeq: 900 };
       if (record.url.pathname === "/api/messages") return { messages: [confirmed] };
     } });
-    app.state.connected = true; app.state.loading = false;
+    app.chooseDrafts(null); app.state.connected = true; app.state.loading = false;
     await app.sendMessage("Recover through polling"); assert.equal(app.state.messages.global[0].failed, true);
     await app.pollUpdates();
     assert.equal(app.state.messages.global.length, 1); assert.equal(app.state.messages.global[0].id, "poll-confirmed");
@@ -2298,7 +2396,7 @@ test("delivery recovery clears only its own warning and preserves newer unrelate
     confirmed = { id: "delivered-with-newer-notice", text: record.body.text, clientMessageId: record.body.clientMessageId, userId: "", registered: false };
     throw new TypeError("Lost confirmation");
   } });
-  app.state.connected = true; app.state.loading = false;
+  app.chooseDrafts(null); app.state.connected = true; app.state.loading = false;
   await app.sendMessage("A delivery awaiting history");
   app.restoreWorldHistory(); const notice = element("#toast").textContent;
   await app.loadChannel("global");
