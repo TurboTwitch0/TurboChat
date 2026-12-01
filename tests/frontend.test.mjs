@@ -233,6 +233,133 @@ function fixture({ storage = new Map(), request = () => undefined, reducedMotion
   return { app: context.app, element, requests, timers, timerDelays, intervals, storage, listeners, frames, flushFrames, resize, historyChanges, windowEvent: (type, event) => dispatch(windowListeners, type, event), fontEvent: type => dispatch(fontListeners, type), finishFonts: async () => { fontReady.resolve(); await fontReady.promise; } };
 }
 
+test("pending identity room switches cannot expose or delete saved account drafts", async () => {
+  const me = deferred(), started = deferred();
+  const accountDrafts = { global: "Fabricated saved World draft", music: "Fabricated saved music draft", travel: "Fabricated saved travel draft" };
+  const accountReplies = { music: { id: "fabricated-reply", user: "Fabricated person", text: "Saved account reply context" } };
+  const storage = new Map([["orbit.chat.v3", JSON.stringify({ guest: { id: "fabricated-guest", name: "Guest" }, active: "global", view: "chat", draftIdentity: "user-fabricated-account", drafts: accountDrafts, draftsByIdentity: { "user-fabricated-account": accountDrafts }, replyDrafts: accountReplies, replyDraftsByIdentity: { "user-fabricated-account": accountReplies } })]]);
+  const { app, element } = fixture({ storage, request(record) {
+    if (record.url.pathname === "/api/me") { started.resolve(); return me.promise; }
+  } });
+  const startup = app.start(); await started.promise;
+  assert.equal(element("#messageInput").value, "");
+  for (const channel of ["music", "travel", "global", "music", "global"]) {
+    await app.selectChannel(channel);
+    assert.equal(element("#messageInput").value, "", "Saved account text must stay hidden while identity is unknown");
+    assert.equal(element("#replyPreview").classList.contains("hidden"), true);
+    const saved = JSON.parse(storage.get("orbit.chat.v3"));
+    assert.deepEqual(saved.draftsByIdentity["user-fabricated-account"], accountDrafts);
+    assert.deepEqual(saved.replyDraftsByIdentity["user-fabricated-account"], accountReplies);
+  }
+  me.resolve({ user: null }); await startup;
+  assert.equal(element("#messageInput").value, "");
+  app.chooseDrafts({ id: "fabricated-account" });
+  assert.equal(element("#messageInput").value, accountDrafts.global, "The original account can still recover its untouched draft");
+});
+
+test("pending identity typing stays with each room and survives same-account, different-account, and guest resolution", async () => {
+  for (const profile of [{ id: "saved-account", name: "Saved account" }, { id: "other-account", name: "Other account" }, null]) {
+    const me = deferred(), started = deferred();
+    const oldDrafts = { global: "Saved account World draft", music: "Saved account music draft", travel: "Untouched saved travel draft" };
+    const oldReplies = {
+      music: { id: "saved-music-reply", user: "Saved person", text: "Saved music reply" },
+      makers: { id: "reply-without-text", user: "Saved person", text: "An empty old reply" },
+      lounge: { id: "reply-before-cleared-typing", user: "Saved person", text: "A reply with no saved text" }
+    };
+    const storage = new Map([["orbit.chat.v3", JSON.stringify({ guest: { id: "pending-guest", name: "Guest" }, active: "global", view: "chat", draftIdentity: "user-saved-account", drafts: oldDrafts, draftsByIdentity: { "user-saved-account": oldDrafts }, replyDrafts: oldReplies, replyDraftsByIdentity: { "user-saved-account": oldReplies } })]]);
+    const { app, element } = fixture({ storage, request(record) {
+      if (record.url.pathname === "/api/me") { started.resolve(); return me.promise; }
+    } });
+    const startup = app.start(); await started.promise;
+    const incoming = { global: "New World text while connecting", music: "New music text while connecting", makers: "Fresh makers text" };
+    for (const channel of ["music", "global", "makers"]) {
+      await app.selectChannel(channel);
+      assert.equal(element("#messageInput").value, "");
+      element("#messageInput").value = incoming[channel]; app.saveDraft();
+      assert.match(element("#draftHint").textContent, /this tab/);
+      assert.equal(element("#replyPreview").classList.contains("hidden"), true);
+      assert.deepEqual(JSON.parse(storage.get("orbit.chat.v3")).draftsByIdentity["user-saved-account"], oldDrafts);
+    }
+    await app.selectChannel("lounge");
+    element("#messageInput").value = "Temporary text while connecting"; app.saveDraft();
+    element("#messageInput").value = ""; app.saveDraft();
+    assert.deepEqual(JSON.parse(storage.get("orbit.chat.v3")).replyDraftsByIdentity["user-saved-account"], oldReplies);
+    for (const channel of ["music", "global", "makers", "music"]) {
+      await app.selectChannel(channel);
+      assert.equal(element("#messageInput").value, incoming[channel], "Only newly typed text is visible before identity resolves");
+    }
+    me.resolve({ user: profile }); await startup;
+    const sameAccount = profile?.id === "saved-account";
+    for (const channel of ["global", "music", "makers"]) {
+      await app.selectChannel(channel);
+      const expected = sameAccount && oldDrafts[channel] ? `${oldDrafts[channel]}\n\n${incoming[channel]}` : incoming[channel];
+      assert.equal(element("#messageInput").value, expected);
+    }
+    assert.equal(app.replyDrafts.makers, undefined, "Fresh text must not inherit a reply with no saved text");
+    await app.selectChannel("lounge");
+    assert.equal(element("#messageInput").value, "");
+    assert.equal(app.replyDrafts.lounge, undefined, "Typing and clearing before confirmation must not revive an empty old reply");
+    assert.equal(element("#replyPreview").classList.contains("hidden"), true);
+    if (sameAccount) assert.equal(app.replyDrafts.music.id, "saved-music-reply", "Combined saved text retains its visible reply context");
+    const persisted = JSON.parse(storage.get("orbit.chat.v3"));
+    if (!sameAccount) {
+      assert.deepEqual(persisted.draftsByIdentity["user-saved-account"], oldDrafts);
+      assert.deepEqual(persisted.replyDraftsByIdentity["user-saved-account"], oldReplies);
+    }
+    await app.selectChannel("travel");
+    assert.equal(element("#messageInput").value, sameAccount ? oldDrafts.travel : "");
+    const owner = profile ? `user-${profile.id}` : "guest-pending-guest";
+    assert.equal(persisted.draftsByIdentity[owner].makers, incoming.makers);
+  }
+});
+
+test("pending identity leaves untouched same-account drafts and replies available after confirmation", async () => {
+  const me = deferred(), started = deferred(), profile = { id: "untouched-account", name: "Untouched account" };
+  const oldDrafts = { global: "Untouched World draft", music: "Untouched music draft" };
+  const oldReplies = { music: { id: "untouched-reply", user: "Saved person", text: "An untouched saved reply" } };
+  const storage = new Map([["orbit.chat.v3", JSON.stringify({ guest: { id: "untouched-guest", name: "Guest" }, active: "global", view: "chat", draftIdentity: "user-untouched-account", drafts: oldDrafts, draftsByIdentity: { "user-untouched-account": oldDrafts }, replyDrafts: oldReplies, replyDraftsByIdentity: { "user-untouched-account": oldReplies } })]]);
+  const { app, element } = fixture({ storage, request(record) {
+    if (record.url.pathname === "/api/me") { started.resolve(); return me.promise; }
+  } });
+  const startup = app.start(); await started.promise;
+  for (const channel of ["music", "travel", "global", "music"]) {
+    await app.selectChannel(channel); assert.equal(element("#messageInput").value, "");
+  }
+  me.resolve({ user: profile }); await startup;
+  assert.equal(element("#messageInput").value, oldDrafts.music);
+  assert.equal(element("#replyPreview").classList.contains("hidden"), false);
+  assert.equal(element("#replyUser").textContent, "Saved person");
+  assert.equal(app.replyDrafts.music.id, "untouched-reply");
+  await app.selectChannel("global"); assert.equal(element("#messageInput").value, oldDrafts.global);
+  const persisted = JSON.parse(storage.get("orbit.chat.v3"));
+  assert.deepEqual(persisted.draftsByIdentity["user-untouched-account"], oldDrafts);
+  assert.deepEqual(persisted.replyDraftsByIdentity["user-untouched-account"], oldReplies);
+});
+
+test("pending identity draft conflicts retain both full texts across room restores and remain unsendable above the limit", async () => {
+  const me = deferred(), started = deferred(), oldText = `Saved ${"a".repeat(390)}`, incomingText = `Pending ${"b".repeat(390)}`;
+  const oldDrafts = { global: oldText };
+  const storage = new Map([["orbit.chat.v3", JSON.stringify({ guest: { id: "long-guest", name: "Guest" }, active: "global", view: "chat", draftIdentity: "user-long-account", drafts: oldDrafts, draftsByIdentity: { "user-long-account": oldDrafts } })]]);
+  const { app, element } = fixture({ storage, request(record) {
+    if (record.url.pathname === "/api/me") { started.resolve(); return me.promise; }
+  } });
+  const startup = app.start(); await started.promise;
+  element("#messageInput").value = incomingText; app.saveDraft();
+  await app.selectChannel("music"); await app.selectChannel("global");
+  assert.equal(element("#messageInput").value, incomingText);
+  me.resolve({ user: { id: "long-account", name: "Long account" } }); await startup;
+  const combined = `${oldText}\n\n${incomingText}`;
+  assert.ok(combined.length > 700); assert.equal(element("#messageInput").value, combined);
+  await app.selectChannel("music"); await app.selectChannel("global");
+  app.setConnected(true);
+  assert.equal(element("#messageInput").value, combined, "Restoring the room must not truncate either text");
+  assert.equal(app.drafts.global, combined);
+  assert.equal(element("#charCount").textContent, combined.length);
+  assert.equal(element("#sendButton").disabled, true);
+  assert.match(element("#draftHint").textContent, /700 characters or fewer/);
+  assert.equal(JSON.parse(storage.get("orbit.chat.v3")).draftsByIdentity["user-long-account"].global, combined);
+});
+
 test("damaged saved settings open safely and preserve the original before saving a new guest", () => {
   for (const raw of ["null", "[]", "42", '"old settings"', "{unfinished"]) {
     const storage = new Map([["orbit.chat.v3", raw]]);
@@ -336,7 +463,7 @@ test("creating a room or party opens its chat while preserving the active call a
   for (const isParty of [false, true]) {
     const created = { id: isParty ? "party-created" : "room-created", name: "A new conversation", type: isParty ? "party" : "channel" };
     const { app, element, requests } = fixture({ request: record => record.url.pathname === (isParty ? "/api/parties" : "/api/rooms") ? { room: created, inviteCode: "test-invite" } : undefined });
-    app.state.view = "discover"; app.state.voiceRoom = "global";
+    app.chooseDrafts(null); app.state.view = "discover"; app.state.voiceRoom = "global";
     element("#messageInput").value = "Keep my World draft";
     app.roomForm(isParty); element("#roomName").value = created.name; element("#roomTopic").value = "A topic";
     const form = element("#roomForm"); await form.onsubmit({ preventDefault() {}, currentTarget: form });
@@ -520,6 +647,7 @@ test("a delayed room poll cannot put the previous room's messages in the newly s
 
 test("room drafts survive switching rooms and reloading the application", async () => {
   const { app, element, storage } = fixture();
+  app.chooseDrafts(null);
   element("#messageInput").value = "A world draft";
   app.saveDraft();
   await app.selectChannel("music");
@@ -529,7 +657,7 @@ test("room drafts survive switching rooms and reloading the application", async 
   await app.selectChannel("global");
   assert.equal(element("#messageInput").value, "A world draft");
   const reload = fixture({ storage });
-  reload.app.restoreDraft();
+  reload.app.chooseDrafts(null); reload.app.restoreDraft();
   assert.equal(reload.app.state.active, "global");
   assert.equal(reload.element("#messageInput").value, "A world draft");
   await reload.app.selectChannel("music");
@@ -539,7 +667,7 @@ test("room drafts survive switching rooms and reloading the application", async 
 test("a failed send preserves newer text and keeps the unsent message available to retry", async () => {
   const response = deferred();
   const { app, element } = fixture({ request: record => record.method === "POST" && record.url.pathname === "/api/messages" ? response.promise : undefined });
-  app.state.connected = true;
+  app.chooseDrafts(null); app.state.connected = true;
   element("#messageInput").value = "First message";
   app.saveDraft();
   const sending = app.sendMessage(element("#messageInput").value);
@@ -558,7 +686,7 @@ test("a failed send preserves newer text and keeps the unsent message available 
 test("a failed send in the previous room cannot replace the active room's draft", async () => {
   const response = deferred();
   const { app, element } = fixture({ request: record => record.method === "POST" && record.url.pathname === "/api/messages" ? response.promise : undefined });
-  app.state.connected = true;
+  app.chooseDrafts(null); app.state.connected = true;
   element("#messageInput").value = "Unsent World message";
   const sending = app.sendMessage(element("#messageInput").value);
   await app.selectChannel("music");
@@ -626,7 +754,7 @@ test("a failed room load shows a recoverable error and leaves the saved draft in
   const { app, element } = fixture({ request(record) {
     if (record.url.pathname === "/api/messages") return ++attempts === 1 ? pending.promise : { messages: [] };
   } });
-  app.state.loading = false;
+  app.chooseDrafts(null); app.state.loading = false;
   element("#messageInput").value = "Keep this draft"; app.saveDraft();
   const loading = app.loadChannel("global");
   assert.equal(element("#messages").getAttribute("aria-busy"), "true");
@@ -827,7 +955,7 @@ test("World history hiding persists locally through reload and history refresh w
   const other = [{ id: "music-old", text: "Keep this music text", createdAt: "2026-10-25T12:00:00Z" }];
   const { app, element, storage, requests } = fixture();
   app.bind(); app.state.loading = false; app.state.view = "chat";
-  const profile = { id: "local-profile", name: "Keep profile" }; app.state.profile = profile;
+  const profile = { id: "local-profile", name: "Keep profile" }; app.state.profile = profile; app.chooseDrafts(profile);
   const history = [...old, ...unsent]; app.state.messages.global = history; app.state.messages.music = other;
   app.state.followingRooms = ["music"]; app.drafts.music = "Keep music draft";
   element("#messageInput").value = "Keep World draft"; app.saveDraft();
@@ -845,7 +973,7 @@ test("World history hiding persists locally through reload and history refresh w
   assert.equal(saved.drafts.global, "Keep World draft"); assert.equal(saved.drafts.music, "Keep music draft");
   assert.deepEqual(saved.followingRooms, ["music"]);
   const reload = fixture({ storage, request: record => record.url.pathname === "/api/messages" ? { messages: [...old, ...unsent, ...fresh] } : undefined });
-  reload.app.bind(); reload.app.state.loading = false;
+  reload.app.chooseDrafts(profile); reload.app.bind(); reload.app.state.loading = false;
   await reload.app.loadChannel("global"); reload.app.restoreDraft();
   assert.deepEqual([...reload.app.visibleMessages("global")].map(item => item.id).sort(), ["failed-local", "pending-local", "same-time-new", "world-new"]);
   assert.doesNotMatch(reload.element("#messageList").innerHTML, /Old World text|Cutoff World text|older backfilled/);
@@ -1051,7 +1179,7 @@ test("the mobile voice panel opens only on request and closes without leaving vo
 
 test("blocked browser storage keeps the draft in memory and never claims it was saved on the device", async () => {
   const { app, element, storage } = fixture({ storageBlocked: true });
-  app.state.loading = false;
+  app.chooseDrafts(null); app.state.loading = false;
   element("#messageInput").value = "A draft kept in this tab";
   app.saveDraft();
   assert.equal(app.state.storageAvailable, false);
@@ -1234,7 +1362,7 @@ test("touch or click previews select only, while the explicit open action naviga
 
 test("changing a public room preview preserves the current room and its multiline draft", async () => {
   const { app, element, requests, storage } = fixture();
-  app.bind(); app.state.loading = false;
+  app.chooseDrafts(null); app.bind(); app.state.loading = false;
   element("#messageInput").value = "Keep the World draft"; app.saveDraft();
   await app.selectChannel("music");
   element("#messageInput").value = "A music draft\nwith a second line"; app.saveDraft();
@@ -1247,7 +1375,7 @@ test("changing a public room preview preserves the current room and its multilin
   assert.equal(app.drafts.global, "Keep the World draft");
   assert.equal(app.drafts.music, "A music draft\nwith a second line");
   assert.equal(requests.length, requestCount);
-  const reload = fixture({ storage }); reload.app.restoreDraft();
+  const reload = fixture({ storage }); reload.app.chooseDrafts(null); reload.app.restoreDraft();
   assert.equal(reload.app.state.active, "music");
   assert.equal(reload.element("#messageInput").value, "A music draft\nwith a second line");
 });
@@ -1258,7 +1386,7 @@ test("opening a public room and submitting its composer sends there while retain
       message: { id: "accepted-travel-message", text: record.body.text, user: "Local guest", createdAt: "2026-10-27T12:00:00Z", reactions: {} }
     };
   } });
-  app.bind(); app.state.loading = false; app.state.connected = true;
+  app.chooseDrafts(null); app.bind(); app.state.loading = false; app.state.connected = true;
   element("#messageInput").value = "Keep my World draft"; app.saveDraft();
   app.selectShowcase(2);
   listeners.get("click")({ target: { closest: selector => selector === "[data-channel]" ? element("#showcaseOpen") : null } });

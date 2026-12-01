@@ -114,6 +114,7 @@
   const replyDrafts = saved.replyDrafts && typeof saved.replyDrafts === "object" && !Array.isArray(saved.replyDrafts) ? saved.replyDrafts : {};
   const replyBooks = saved.replyDraftsByIdentity && typeof saved.replyDraftsByIdentity === "object" && !Array.isArray(saved.replyDraftsByIdentity) ? saved.replyDraftsByIdentity : {};
   let draftIdentity = typeof saved.draftIdentity === "string" ? saved.draftIdentity : "", accountBusy = false, draftsResolved = false;
+  const waitingDrafts = Object.create(null);
   state.unread = {};
   state.memberPanelOpen = saved.memberPanelOpen !== false;
   state.voiceSelection = savedVoiceRoom;
@@ -136,6 +137,7 @@
     } catch { state.storageAvailable = false; return false; }
   };
   function chooseDrafts(profile) {
+    if (!draftsResolved) saveDraft();
     const next = profile ? `user-${profile.id}` : `guest-${state.guest.id}`;
     if (draftIdentity && draftIdentity !== next) {
       draftBooks[draftIdentity] = { ...drafts };
@@ -144,6 +146,12 @@
       for (const key of Object.keys(replyDrafts)) delete replyDrafts[key];
       Object.assign(drafts, draftBooks[next] || {});
       Object.assign(replyDrafts, replyBooks[next] || {});
+    }
+    for (const [channel, value] of Object.entries(waitingDrafts)) {
+      const existing = typeof drafts[channel] === "string" ? drafts[channel] : "";
+      if (value) drafts[channel] = existing && existing !== value ? `${existing}\n\n${value}` : value;
+      if (!existing) delete replyDrafts[channel];
+      delete waitingDrafts[channel];
     }
     draftIdentity = next; draftsResolved = true; save(); restoreDraft();
   }
@@ -250,7 +258,7 @@
     input.style.height = "auto"; input.style.height = `${Math.min(input.scrollHeight, 130)}px`;
     const tooLong = input.value.trim().length > 700;
     const replyWaiting = draftsResolved && !!replySnapshot(replyDrafts[state.active]) && !state.replySupport;
-    $("#draftHint").textContent = tooLong ? "Use 700 characters or fewer to send." : replyWaiting ? "Replies are updating. Cancel the reply to send a regular message." : input.value ? state.storageAvailable === false ? "Draft kept in this tab" : "Draft saved on this device" : "";
+    $("#draftHint").textContent = tooLong ? "Use 700 characters or fewer to send." : replyWaiting ? "Replies are updating. Cancel the reply to send a regular message." : input.value ? !draftsResolved ? "Draft kept in this tab while your account connects" : state.storageAvailable === false ? "Draft kept in this tab" : "Draft saved on this device" : "";
     $("#sendButton").disabled = !state.connected || !input.value.trim() || tooLong || replyWaiting;
     renderReplyPreview();
   }
@@ -282,8 +290,19 @@
     pauseMessageFollow(); target.scrollIntoView({ block: "center", behavior: scrollBehavior() });
     target.classList.add("search-highlight"); setTimeout(() => target.classList.remove("search-highlight"), 1800);
   }
-  function saveDraft() { const value = $("#messageInput").value; if (value) drafts[state.active] = value; else delete drafts[state.active]; save(); updateComposer(); }
-  function restoreDraft() { $("#messageInput").value = typeof drafts[state.active] === "string" ? drafts[state.active].slice(0, 700) : ""; updateComposer(); }
+  function saveDraft() {
+    const value = $("#messageInput").value;
+    if (!draftsResolved) {
+      if (value || Object.hasOwn(waitingDrafts, state.active)) waitingDrafts[state.active] = value;
+      updateComposer(); return;
+    }
+    if (value) drafts[state.active] = value; else delete drafts[state.active]; save(); updateComposer();
+  }
+  function restoreDraft() {
+    const book = draftsResolved ? drafts : waitingDrafts;
+    $("#messageInput").value = typeof book[state.active] === "string" ? book[state.active] : "";
+    updateComposer();
+  }
   function clearTyping() { clearTimeout(typingTimer); clearTimeout(typingStopTimer); sendTyping(false); for (const [key, value] of typingPeers) if (key.endsWith(":timer")) clearTimeout(value); typingPeers.clear(); renderTyping(); }
   let deliveryToast = null;
   function toast(message, delivery = null) { const el = $("#toast"); deliveryToast = delivery ? { identity: identityVersion, message: delivery } : null; el.textContent = message; el.classList.add("show"); clearTimeout(toastTimer); toastTimer = setTimeout(() => { el.classList.remove("show"); deliveryToast = null; }, 3000); }
