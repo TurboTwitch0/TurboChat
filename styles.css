@@ -220,6 +220,8 @@ h1,h2,h3,p { margin-top:0; }
 .composer-hint,.composer-foot { display:flex; align-items:baseline; justify-content:space-between; flex-wrap:wrap; gap:6px 14px; color:var(--muted); font-size:.8125rem; line-height:1.6; }
 .composer-hint { margin-bottom:5px; }
 .composer-hint>span { min-width:0; }
+.party-invite { min-height:44px; padding:6px 10px; border:1px solid var(--line); border-radius:8px; background:#b5a0ff0e; color:#dbcfff; font:inherit; }
+.party-invite:hover { background:#b5a0ff1c; }
 #draftHint { color:var(--teal); }
 .composer { display:flex; align-items:end; gap:8px; min-height:58px; padding:6px; border:1px solid #b5a0ff46; border-radius:14px; background:var(--panel2); }
 .composer:focus-within { border-color:var(--purple); box-shadow:0 0 0 2px #bdaaff14; }

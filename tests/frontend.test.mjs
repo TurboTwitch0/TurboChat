@@ -685,6 +685,82 @@ test("a creation invitation does not replace a dialog opened while its conversat
   }
 });
 
+test("late creation invitations respect newer view and channel navigation, including a return", async () => {
+  for (const server of [false, true]) for (const destination of ["discover", "return", "channel-return", "owner"]) {
+    const history = deferred(), started = deferred();
+    let histories = 0;
+    const created = { id: "navigation-party", name: "Navigation party", type: "party", channels: [{ id: "navigation-text", name: "Text", type: "text" }] };
+    const channel = server ? created.channels[0].id : created.id;
+    const { app, element } = fixture({ request(record) {
+      if (record.url.pathname === (server ? "/api/servers" : "/api/parties")) return server ? { server: created, inviteCode: "navigation-code" } : { room: created, inviteCode: "navigation-code" };
+      if (record.url.pathname === "/api/messages" && record.url.searchParams.get("channel") === channel && histories++ === 0) { started.resolve(); return history.promise; }
+    } });
+    app.chooseDrafts(null);
+    if (server) app.createServerModal(); else app.roomForm(true);
+    element(server ? "#serverName" : "#roomName").value = created.name;
+    const form = element(server ? "#serverForm" : "#roomForm"), creating = form.onsubmit({ preventDefault() {}, currentTarget: form });
+    await started.promise;
+    if (destination === "owner") app.chooseDrafts({ id: "new-history-owner" });
+    else if (destination === "channel-return") { await app.selectChannel("travel"); await app.selectChannel(channel); }
+    else { app.setView("discover"); if (destination === "return") app.setView("chat"); }
+    history.resolve({ messages: [] }); await creating;
+    assert.equal(app.state.view, destination === "discover" ? "discover" : "chat");
+    assert.equal(element("#modalRoot").innerHTML, "", "A newer navigation intent cancels the automatic invitation, even when the user returns");
+  }
+});
+
+test("dismissed accepted party invitations remain available only to the current session", async () => {
+  const response = deferred(), started = deferred(), created = { id: "recoverable-party", name: "Recoverable party", type: "party" };
+  const { app, element, storage, requests } = fixture({ request(record) {
+    if (record.url.pathname === "/api/parties") { started.resolve(); return response.promise; }
+  } });
+  app.chooseDrafts(null); app.bind(); app.roomForm(true); element("#roomName").value = created.name;
+  const form = element("#roomForm"), creating = form.onsubmit({ preventDefault() {}, currentTarget: form });
+  await started.promise; app.closeModal(); app.setView("discover");
+  response.resolve({ room: created, inviteCode: "recoverable-private-code" }); await creating;
+  assert.equal(element("#modalRoot").innerHTML, "");
+  await app.selectChannel(created.id);
+  assert.equal(element("#partyInvite").classList.contains("hidden"), false);
+  element("#partyInvite").onclick();
+  const markup = element("#modalRoot").innerHTML;
+  assert.match(markup, /Invite someone to Recoverable party/);
+  const link = new URL(markup.match(/id="inviteLink"[^>]*value="([^"]+)"/)[1]);
+  assert.equal(JSON.parse(atob(link.searchParams.get("invite"))).inviteCode, "recoverable-private-code");
+  assert.equal([...storage.values()].some(value => value.includes("recoverable-private-code")), false, "Private invite capabilities must not be persisted");
+  app.closeModal(); element("#peopleInvite").onclick();
+  assert.match(element("#modalRoot").innerHTML, /Invite someone to Orbit/, "People invite keeps its general-site destination");
+  app.closeModal(); await app.refreshIdentity({ id: "next-invite-owner", name: "Next identity" }, true);
+  app.state.parties = [created]; await app.selectChannel(created.id);
+  assert.equal(element("#partyInvite").classList.contains("hidden"), true, "An old identity's invite cannot reappear");
+  element("#partyInvite").onclick();
+  assert.equal(element("#modalRoot").innerHTML, "");
+  assert.equal(requests.some(record => /\/api\/parties\/join/.test(record.url.pathname)), false);
+});
+
+test("resolving a different draft owner removes session-only party invitations", async () => {
+  const created = { id: "previous-party", name: "Previous party", type: "party" };
+  const { app, element } = fixture({ request: record => record.url.pathname === "/api/parties" ? { room: created, inviteCode: "previous-owner-code" } : undefined });
+  app.chooseDrafts(null); app.bind(); app.roomForm(true); element("#roomName").value = created.name;
+  const form = element("#roomForm"); await form.onsubmit({ preventDefault() {}, currentTarget: form });
+  app.closeModal(); app.chooseDrafts({ id: "resolved-different-owner" }); app.renderMessages();
+  assert.equal(element("#partyInvite").classList.contains("hidden"), true);
+  element("#partyInvite").onclick();
+  assert.equal(element("#modalRoot").innerHTML, "");
+});
+
+test("a pending creation cannot regain invite access after its draft owner changes", async () => {
+  const response = deferred(), started = deferred();
+  const { app, element } = fixture({ request(record) {
+    if (record.url.pathname === "/api/parties") { started.resolve(); return response.promise; }
+  } });
+  app.chooseDrafts(null); app.bind(); app.roomForm(true); element("#roomName").value = "Previous session party";
+  const form = element("#roomForm"), creating = form.onsubmit({ preventDefault() {}, currentTarget: form });
+  await started.promise; app.closeModal(); app.chooseDrafts({ id: "newly-resolved-owner" });
+  response.resolve({ room: { id: "previous-session-party", name: "Previous session party", type: "party" }, inviteCode: "stale-code" }); await creating;
+  assert.equal(app.state.parties.length, 0);
+  assert.equal(element("#modalRoot").innerHTML, "");
+});
+
 test("successful server and channel creations still open the accepted destination", async () => {
   for (const isChannel of [false, true]) {
     const original = { id: "original-server", name: "Original server", channels: [{ id: "original-text", name: "Original text", type: "text" }] };

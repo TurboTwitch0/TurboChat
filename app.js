@@ -124,7 +124,9 @@
   let worldHistoryReset = saved.worldHistoryReset && Number.isFinite(saved.worldHistoryReset.through) && Array.isArray(saved.worldHistoryReset.ids) ? saved.worldHistoryReset : null;
   let worldHistoryInitialized = saved.worldHistoryInitialized === true || !!worldHistoryReset;
   const messageFollow = { room: null, pinned: true, generation: 0, adjusting: false, frame: null, anchor: null };
-  let identityVersion = 0, modalGeneration = 0, modalOpener = null, pollingHasSnapshot = false, refreshDirectory = null;
+  let identityVersion = 0, modalGeneration = 0, navigationGeneration = 0, modalOpener = null, pollingHasSnapshot = false, refreshDirectory = null;
+  // Keep newly created party invites recoverable only for this account or guest session.
+  const createdPartyInvites = new Map();
   const save = () => {
     if (draftIdentity) { draftBooks[draftIdentity] = { ...drafts }; replyBooks[draftIdentity] = { ...replyDrafts }; }
     try {
@@ -139,6 +141,7 @@
   function chooseDrafts(profile) {
     if (!draftsResolved) saveDraft();
     const next = profile ? `user-${profile.id}` : `guest-${state.guest.id}`;
+    if (draftIdentity !== next) createdPartyInvites.clear();
     if (draftIdentity && draftIdentity !== next) {
       draftBooks[draftIdentity] = { ...drafts };
       replyBooks[draftIdentity] = { ...replyDrafts };
@@ -448,6 +451,7 @@
   function renderMessages({ scrollToBottom = false } = {}) {
     const current = room(state.active), rawItems = state.messages[state.active] || [], items = visibleMessages(state.active, rawItems);
     $("#manageParty").classList.toggle("hidden", !canManageParty(current));
+    $("#partyInvite").classList.toggle("hidden", !state.parties.some(item => item.id === state.active) || !createdPartyInvites.has(state.active));
     const feed = $("#messages"), list = $("#messageList");
     if (messageFollow.room !== state.active) enterMessageRoom(state.active);
     const anchor = !scrollToBottom && !messageFollow.pinned ? captureReadingAnchor() : null;
@@ -647,6 +651,7 @@
   async function selectChannel(id) {
     const channel = allRooms().find(item => item.id === id);
     if (!channel) return;
+    navigationGeneration++;
     if (channel.type === "voice") return selectVoiceRoom(id);
     if (id === state.active && state.view === "chat") return loadChannel(id);
     saveDraft(); clearTyping();
@@ -838,42 +843,44 @@
     $("#makeRoom").onclick = () => roomForm(false); $("#makeParty").onclick = () => roomForm(true);
   }
   async function openCreatedSpace(channel, version, generation, finish) {
+    const owner = draftIdentity;
     renderRoomList();
     if (version !== identityVersion || generation !== modalGeneration) return;
     closeModal(); const closedGeneration = modalGeneration;
-    await selectChannel(channel);
-    if (version === identityVersion && closedGeneration === modalGeneration && state.active === channel) finish?.();
+    const opening = selectChannel(channel), navigation = navigationGeneration;
+    await opening;
+    if (version === identityVersion && closedGeneration === modalGeneration && owner === draftIdentity && navigation === navigationGeneration && state.active === channel && state.view === "chat") finish?.();
   }
   function createServerModal() {
     modal("Start your server", "Gather a community around the things you love. Every server starts with a text channel and a voice lounge.", `<form id="serverForm"><label>Server name<input id="serverName" required minlength="2" maxlength="42" placeholder="The late night club"></label><label>Server icon<select id="serverEmoji"><option>✳</option><option>🎮</option><option>🎨</option><option>🎧</option><option>🌱</option><option>🚀</option><option>📚</option></select></label><label>About this server<input id="serverDescription" maxlength="120" placeholder="What brings your people together?"></label><p id="serverError" class="auth-error" role="alert"></p><button class="submit-button">Create server</button></form>`);
-    const form = $("#serverForm"), button = form.querySelector(".submit-button"), errorNode = $("#serverError"), version = identityVersion, generation = modalGeneration;
+    const form = $("#serverForm"), button = form.querySelector(".submit-button"), errorNode = $("#serverError"), version = identityVersion, owner = draftIdentity, generation = modalGeneration;
     let creating = false;
     form.onsubmit = async event => {
-      event.preventDefault(); if (creating || version !== identityVersion || generation !== modalGeneration) return;
+      event.preventDefault(); if (creating || version !== identityVersion || owner !== draftIdentity || generation !== modalGeneration) return;
       creating = true; button.disabled = true; button.textContent = "Creating…"; errorNode.textContent = "";
       try {
         const result = await api("/api/servers", { method: "POST", body: JSON.stringify({ name: $("#serverName").value.trim(), emoji: $("#serverEmoji").value, description: $("#serverDescription").value.trim(), guestId: state.guest.id }) });
-        if (version !== identityVersion) return;
+        if (version !== identityVersion || owner !== draftIdentity) return;
         state.servers = [result.server, ...state.servers.filter(server => server.id !== result.server.id)];
         await openCreatedSpace(result.server.channels[0].id, version, generation, () => inviteCreated(result.server, result.inviteCode, "server"));
-      } catch (error) { if (version === identityVersion && generation === modalGeneration && form.isConnected) errorNode.textContent = error.message; }
+      } catch (error) { if (version === identityVersion && owner === draftIdentity && generation === modalGeneration && form.isConnected) errorNode.textContent = error.message; }
       finally { creating = false; button.disabled = false; button.textContent = "Create server"; }
     };
   }
   function addServerChannelModal(serverId) {
     const server = state.servers.find(item => item.id === serverId); if (!server) return;
     modal(`Add a channel to ${server.name}`, "Text channels are for messages. Voice channels open the live voice room.", `<form id="serverChannelForm"><label>Channel name<input id="serverChannelName" required maxlength="40" placeholder="general-chat"></label><label>Channel type<select id="serverChannelType"><option value="text"># Text</option><option value="voice">◖ Voice</option></select></label><p id="serverChannelError" class="auth-error" role="alert"></p><button class="submit-button">Add channel</button></form>`);
-    const form = $("#serverChannelForm"), button = form.querySelector(".submit-button"), errorNode = $("#serverChannelError"), version = identityVersion, generation = modalGeneration;
+    const form = $("#serverChannelForm"), button = form.querySelector(".submit-button"), errorNode = $("#serverChannelError"), version = identityVersion, owner = draftIdentity, generation = modalGeneration;
     let creating = false;
     form.onsubmit = async event => {
-      event.preventDefault(); if (creating || version !== identityVersion || generation !== modalGeneration) return;
+      event.preventDefault(); if (creating || version !== identityVersion || owner !== draftIdentity || generation !== modalGeneration) return;
       creating = true; button.disabled = true; errorNode.textContent = "";
       try {
         const result = await api("/api/servers/channels", { method: "POST", body: JSON.stringify({ serverId, name: $("#serverChannelName").value.trim(), type: $("#serverChannelType").value, guestId: state.guest.id }) });
-        if (version !== identityVersion) return;
+        if (version !== identityVersion || owner !== draftIdentity) return;
         state.servers = state.servers.map(item => item.id === serverId ? result.server : item);
         await openCreatedSpace(result.channel.id, version, generation);
-      } catch (error) { if (version === identityVersion && generation === modalGeneration && form.isConnected) errorNode.textContent = error.message; }
+      } catch (error) { if (version === identityVersion && owner === draftIdentity && generation === modalGeneration && form.isConnected) errorNode.textContent = error.message; }
       finally { creating = false; button.disabled = false; }
     };
   }
@@ -883,18 +890,19 @@
   }
   function roomForm(isParty) {
     modal(isParty ? "Start a party." : "Start a community room.", "Give people a good reason to join the conversation.", `<form id="roomForm"><label>Name<input id="roomName" required minlength="2" maxlength="42" placeholder="${isParty ? "Friday night crew" : "Book lovers unite"}"></label><label>Conversation starter<input id="roomTopic" maxlength="100" placeholder="What should people talk about?"></label><p id="roomError" class="auth-error" role="alert"></p><button class="submit-button">Create ${isParty ? "party" : "room"} →</button></form>`);
-    const form = $("#roomForm"), button = form.querySelector("button"), errorNode = $("#roomError"), version = identityVersion, generation = modalGeneration;
+    const form = $("#roomForm"), button = form.querySelector("button"), errorNode = $("#roomError"), version = identityVersion, owner = draftIdentity, generation = modalGeneration;
     let creating = false;
     form.onsubmit = async event => {
-      event.preventDefault(); if (creating || version !== identityVersion || generation !== modalGeneration) return;
+      event.preventDefault(); if (creating || version !== identityVersion || owner !== draftIdentity || generation !== modalGeneration) return;
       creating = true; button.disabled = true; errorNode.textContent = "";
       try {
         const result = await api(isParty ? "/api/parties" : "/api/rooms", { method: "POST", body: JSON.stringify({ name: $("#roomName").value.trim(), topic: $("#roomTopic").value.trim(), owner: name(), guestId: state.guest.id }) });
-        if (version !== identityVersion) return;
+        if (version !== identityVersion || owner !== draftIdentity) return;
         if (isParty) state.parties = [result.room, ...state.parties.filter(item => item.id !== result.room.id)];
         else state.rooms = [result.room, ...state.rooms.filter(item => item.id !== result.room.id)];
+        if (isParty && typeof result.inviteCode === "string" && result.inviteCode) createdPartyInvites.set(result.room.id, result.inviteCode);
         await openCreatedSpace(result.room.id, version, generation, () => isParty ? inviteCreated(result.room, result.inviteCode) : toast("Your room is open to everyone."));
-      } catch (error) { if (version === identityVersion && generation === modalGeneration && form.isConnected) errorNode.textContent = error.message; }
+      } catch (error) { if (version === identityVersion && owner === draftIdentity && generation === modalGeneration && form.isConnected) errorNode.textContent = error.message; }
       finally { creating = false; button.disabled = false; }
     };
   }
@@ -923,6 +931,10 @@
     modal(`Invite someone to ${item.name}.`, kind === "server" ? "Anyone with this link can join your server." : "Anyone with this invite can join your private party.", `<div class="invite-box"><input id="inviteLink" aria-label="Invite link" aria-describedby="inviteCopyStatus" readonly value="${esc(link)}"><button id="copyInvite" class="submit-button">Copy invite</button></div><p id="inviteCopyStatus" class="invite-copy-status" role="status"></p><button id="doneInvite" class="subtle-button">Done</button>`);
     bindInviteCopy(link);
     $("#doneInvite").onclick = closeModal;
+  }
+  function inviteCurrentParty() {
+    const party = state.parties.find(item => item.id === state.active), code = createdPartyInvites.get(state.active);
+    if (party && code) inviteCreated(party, code);
   }
   async function processInvite(version = identityVersion) {
     const encoded = new URLSearchParams(location.search).get("invite"); if (!encoded) return;
@@ -1005,6 +1017,7 @@
         await api("/api/parties/delete", { method: "POST", body: JSON.stringify({ id: party.id, confirmName: confirmation }) });
         if (state.voiceRoom === party.id) await leaveVoice(true);
         clearTyping(); state.parties = state.parties.filter(item => item.id !== party.id); delete state.messages[party.id]; delete state.unread[party.id]; delete drafts[party.id]; delete replyDrafts[party.id]; delete state.channelErrors[party.id];
+        createdPartyInvites.delete(party.id);
         state.followingRooms = state.followingRooms.filter(id => id !== party.id);
         if (state.active === party.id) { state.active = "global"; restoreDraft(); enterMessageRoom("global"); setView("chat"); }
         save(); renderRoomList(); renderMessages(); removed = true;
@@ -1033,7 +1046,7 @@
     };
   }
   async function refreshIdentity(profile, resetChannel = false) {
-    clearTimeout(reconnectTimer); saveDraft(); clearTyping(); identityVersion++; state.stream?.close(); clearInterval(pollTimer);
+    clearTimeout(reconnectTimer); saveDraft(); clearTyping(); identityVersion++; createdPartyInvites.clear(); state.stream?.close(); clearInterval(pollTimer);
     const version = identityVersion; let synced = false;
     if (state.voiceRoom || state.joiningVoice) await leaveVoice(true);
     if (version !== identityVersion) return false;
@@ -1175,6 +1188,7 @@
   }
   function setView(view) {
     if (!["discover", "chat", "people", "voice"].includes(view)) return;
+    navigationGeneration++;
     const previousView = state.view;
     state.view = view; $(".main-panel").dataset.view = view; save(); renderHeader();
     if (view === "chat" && state.unread[state.active]) { delete state.unread[state.active]; renderRoomList(); }
@@ -1720,6 +1734,7 @@
     $("#createSpace").onclick = $("#railCreate").onclick = createRoomMenu; $("#createServer").onclick = createServerModal; $("#searchOpen").onclick = $("#mobileSearch").onclick = search; $("#inviteButton").onclick = $("#peopleInvite").onclick = inviteGeneral;
     $("#followButton").onclick = () => toggleFollow();
     $("#manageParty").onclick = partyDeletionModal;
+    $("#partyInvite").onclick = inviteCurrentParty;
     $("#retryConnection").onclick = start;
     $("#showcasePrevious").onclick = () => selectShowcase(showcaseIndex - 1);
     $("#showcaseNext").onclick = () => selectShowcase(showcaseIndex + 1);
