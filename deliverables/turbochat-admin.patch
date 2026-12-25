@@ -1,0 +1,534 @@
+diff --git a/app.js b/app.js
+index 4807fa2..1ce3d74 100644
+--- a/app.js
++++ b/app.js
+@@ -2757,6 +2757,8 @@
+       topProfile.setAttribute("title", signedIn ? `${display} · Your account` : "Sign in");
+     }
+     $("#discoverAccount").textContent = signedIn ? "Your profile ↗" : "Sign in to your space ↗";
++    const adminButton = $("#adminButton");
++    if (adminButton) adminButton.classList.toggle("hidden", !(signedIn && state.profile?.isAdmin));
+     $("#discoverIdentity").textContent = signedIn ? `Welcome back, ${display}. Your next conversation is waiting.` : "No introduction needed. Explore as a guest, or sign in to your profile.";
+   }
+   const originalTracks = [
+diff --git a/index.html b/index.html
+index d302b03..f9219ff 100644
+--- a/index.html
++++ b/index.html
+@@ -23,6 +23,7 @@
+         <button id="mobileVoice" class="mobile-voice" aria-label="Show voice controls">◖ <span>Voice</span><b id="mobileVoiceCount">0</b></button>
+         <button id="helpButton" class="rail-item" data-tip="Community promise" aria-label="Community promise">?</button>
+         <button id="profileButton" class="profile-orb" data-tip="Your account" aria-label="Your account">G</button>
++        <a id="adminButton" class="rail-item hidden" href="admin.html" target="_blank" rel="noopener" data-tip="Administration" aria-label="Administration">⚙</a>
+       </div>
+     </aside>
+     <aside class="sidebar"><div class="brand-row"><img class="brand-star" src="assets/turbochat-mark.svg" alt="" width="28" height="28"><span>TurboChat</span></div><button class="search-box" id="searchOpen" aria-label="Search conversations and rooms" data-tip="Search rooms and messages"><svg aria-hidden="true" viewBox="0 0 24 24"><circle cx="10.8" cy="10.8" r="5.8"/><path d="m15.1 15.1 4.5 4.5"/></svg><span>Search</span><kbd>⌘ K</kbd></button>
+diff --git a/lib/hosted-api.mjs b/lib/hosted-api.mjs
+index aed0d17..673757e 100644
+--- a/lib/hosted-api.mjs
++++ b/lib/hosted-api.mjs
+@@ -230,7 +230,7 @@ return async function handler(request) {
+     // immediately; eventual snapshots can falsely reject its own creator.
+     const store = storeFactory({ name: "orbit-chat", consistency: "strong" });
+     let db = await store.get("state", { type: "json", consistency: "strong" }) || { users: [], messages: {}, rooms: [], parties: [], servers: [], music: null, events: [], presence: {} };
+-    db.users ||= []; db.messages ||= {}; db.rooms ||= []; db.parties ||= []; db.servers ||= []; db.events ||= []; db.presence ||= {}; db.voicePeers ||= {};
++    db.users ||= []; db.messages ||= {}; db.rooms ||= []; db.parties ||= []; db.servers ||= []; db.events ||= []; db.presence ||= {}; db.voicePeers ||= {}; db.adminAudit ||= []; db.reports ||= [];
+     social.ensureSocial(db);
+     for (const server of db.servers) manage.normalizeServer(server);
+     const deletedUsers = new Map();
+@@ -265,7 +265,9 @@ return async function handler(request) {
+       sessionRecord = { userId: db.sessions[session], expiresAt: Date.now() + sessionLifetime };
+     }
+     const userId = !sessionRevoked && sessionRecord && !sessionRecord.revoked && sessionRecord.expiresAt > Date.now() ? sessionRecord.userId : null;
+-    const user = userId && !(await isUserDeleted(userId)) ? (await store.get(`auth/users/${userId}`, { type: "json", consistency: "strong" }) || db.users.find(item => item.id === userId)) : null;
++    let user = userId && !(await isUserDeleted(userId)) ? (await store.get(`auth/users/${userId}`, { type: "json", consistency: "strong" }) || db.users.find(item => item.id === userId)) : null;
++    if (user?.suspension?.until && Date.parse(user.suspension.until) > Date.now()) { user = null; }
++    else if (user?.suspension?.until) { delete user.suspension; }
+     if (user) {
+       const snapshot = JSON.stringify(user);
+       profile.ensureProfile(user);
+@@ -296,6 +298,11 @@ return async function handler(request) {
+       if (token && request.headers.get("x-admin-token") === token) return true;
+       return false;
+     };
++    const auditAdmin = (actor, action, targetType, targetId, details) => {
++      db.adminAudit ||= [];
++      db.adminAudit.unshift({ id: randomUUID(), actorId: actor?.id || "", actorName: actor?.name || "Token admin", action, targetType: String(targetType || ""), targetId: String(targetId || ""), details: String(details || "").slice(0, 500), createdAt: new Date().toISOString() });
++      db.adminAudit = db.adminAudit.slice(0, 500);
++    };
+     const setCookie = token => ({ "set-cookie": `orbit_session=${encodeURIComponent(token)}; HttpOnly; SameSite=Lax; Path=/; Max-Age=2592000; Secure` });
+     const save = () => store.setJSON("state", db);
+     const reloadState = async () => {
+@@ -553,7 +560,7 @@ return async function handler(request) {
+     };
+ 
+     if (method === "GET" && ["/health", "/api/health"].includes(path)) return reply(200, { ok: true, service: "orbit-hosted", release: "turbochat-21", features: { messageReplies: true, messageDeliveryIds: true, messageEdit: true, safeSelfCleanup: true, serverManagement: true } });
+-    if (method === "GET" && path === "/api/me") return reply(200, { user: publicUser(user), sessionEnded: staleSession(request, user) });
++    if (method === "GET" && path === "/api/me") { const safe = publicUser(user); if (safe) safe.isAdmin = isAdminUser(user, request); return reply(200, { user: safe, sessionEnded: staleSession(request, user) }); }
+     if ((method === "GET" || method === "HEAD") && path.startsWith(profile.MANAGED_IMAGE_PATH)) {
+       const id = profile.managedImageIdFromUrl(path);
+       const image = id ? await readHostedProfileImage(store, id) : null;
+@@ -1148,6 +1155,8 @@ return async function handler(request) {
+       // Failed attempts keep the counted slot; a successful sign-in resets it below.
+       const attemptHash = found && password.length <= 128 ? await scrypt(password, found.salt, 64) : await scrypt(password, dummySalt, 64);
+       if (!found || password.length > 128 || !attemptHash.equals(Buffer.from(found.passwordHash, "hex"))) return reply(401, { error: "Email or password didn’t match." });
++      profile.ensureProfile(found);
++      if (found.suspension?.until && Date.parse(found.suspension.until) > Date.now()) return reply(403, { error: `Account suspended until ${found.suspension.until}.` });
+       await resetAttempt(store, "login", request);
+       await revokeCurrentSession();
+       migrateGuestMemberships(data.guestId, found.id);
+@@ -1362,6 +1371,7 @@ return async function handler(request) {
+       const target = targetKey ? db.users.find(item => `user-${item.id}` === targetKey) : null;
+       if (!target) return reply(404, { error: "Account not found." });
+       if (!profile.TRUSTED_BADGES.includes(badge)) return reply(400, { error: "Choose a valid trusted badge." });
++      if (user && publicId === publicMemberId(`user-${user.id}`)) return reply(403, { error: "You cannot grant or revoke trusted badges for your own account." });
+       return await withLock("state-write", async () => {
+         profile.ensureProfile(target);
+         profile.setTrustedBadge(target, badge, enabled);
+@@ -1372,10 +1382,188 @@ return async function handler(request) {
+         db.users = db.users.map(item => item.id === target.id ? target : item);
+         if (!db.users.some(item => item.id === target.id)) db.users.push(target);
+         await save();
++        auditAdmin(user, enabled ? "grant-trusted-badge" : "revoke-trusted-badge", "user", publicId, badge);
+         pushEvent(db, { type: "profile", profileId: publicId, name: target.name, displayName: target.displayName || target.name, emoji: target.emoji || "✦", avatarUrl: target.avatarUrl || "" });
+         return reply(200, { ok: true, user: { id: publicId, trustedBadges: [...(target.trustedBadges || [])] } });
+       });
+     }
++    if (method === "POST" && path === "/api/reports") {
++      if (!user) return reply(401, { error: "Sign in before reporting." });
++      const targetType = String(data.targetType || "").trim();
++      const targetId = validId(data.targetId) || clean(data.targetId, 120);
++      const category = String(data.category || "").trim().toLowerCase();
++      const allowedTypes = new Set(["message", "account", "server"]);
++      const allowedCategories = new Set(["spam", "harassment", "impersonation", "inappropriate", "scam", "abuse", "other"]);
++      if (!allowedTypes.has(targetType)) return reply(400, { error: "Choose a valid report target." });
++      if (!allowedCategories.has(category)) return reply(400, { error: "Choose a valid report category." });
++      const details = clean(data.details, 500);
++      db.reports ||= [];
++      const report = { id: randomUUID(), targetType, targetId, category, details, status: "open", createdAt: new Date().toISOString(), reporterKey: `user-${user.id}`, reporterLabel: "Anonymous reporter", notes: [] };
++      if (targetType === "message") {
++        for (const channel of Object.keys(db.messages || {})) {
++          const msg = (db.messages[channel] || []).find(item => item.id === targetId);
++          if (msg) { report.evidence = clean(msg.text, 500); report.channel = channel; break; }
++        }
++      } else if (targetType === "account") {
++        const targetUser = (db.users || []).find(item => publicMemberId(`user-${item.id}`) === targetId || item.id === targetId);
++        if (targetUser) { profile.ensureProfile(targetUser); report.evidence = `${targetUser.name} (${targetUser.username})`; }
++      } else if (targetType === "server") {
++        const server = (db.servers || []).find(item => item.id === targetId);
++        if (server) report.evidence = `${server.name} (${server.id})`;
++      }
++      db.reports.unshift(report);
++      db.reports = db.reports.slice(0, 1000);
++      await save();
++      return reply(201, { ok: true, report: { id: report.id, status: report.status } });
++    }
++    if (method === "GET" && path === "/api/admin/overview") {
++      if (!isAdminUser(user)) return reply(403, { error: "Admin access required." });
++      const messages = Object.values(db.messages || {}).reduce((total, list) => total + (Array.isArray(list) ? list.length : 0), 0);
++      return reply(200, {
++        service: "orbit-chat", release: "turbochat-21", timestamp: new Date().toISOString(),
++        counts: { registeredAccounts: (db.users || []).length, servers: (db.servers || []).length, conversations: (db.conversations || []).length, messages, onlineMembers: Object.keys(db.presence || {}).length, voicePeers: Object.keys(db.voicePeers || {}).length, openReports: (db.reports || []).filter(item => item.status === "open").length, auditEntries: (db.adminAudit || []).length },
++        storage: { type: "hosted", backend: "upstash-redis" }
++      });
++    }
++    if (method === "GET" && path === "/api/admin/users") {
++      if (!isAdminUser(user)) return reply(403, { error: "Admin access required." });
++      const query = String(url.searchParams.get("q") || "").toLowerCase().trim();
++      const statusFilter = String(url.searchParams.get("status") || "").toLowerCase().trim();
++      const users = (db.users || []).map(item => {
++        profile.ensureProfile(item);
++        const suspended = Boolean(item.suspension?.until && Date.parse(item.suspension.until) > Date.now());
++        const accountStatus = suspended ? "suspended" : "active";
++        if (statusFilter && statusFilter !== accountStatus) return null;
++        const publicId = publicMemberId(`user-${item.id}`);
++        if (query && ![item.name, item.username, item.email, publicId].some(value => String(value || "").toLowerCase().includes(query))) return null;
++        return {
++          id: publicId, rawId: item.id, name: item.name, username: item.username, email: item.email,
++          accountStatus, suspension: suspended ? item.suspension : null,
++          warningCount: Array.isArray(item.warnings) ? item.warnings.length : 0,
++          warnings: Array.isArray(item.warnings) ? item.warnings.slice(-10) : [],
++          trustedBadges: [...(item.trustedBadges || [])],
++          cosmeticBadges: [...(item.cosmeticBadges || [])],
++          createdAt: item.createdAt || "",
++          reportsAgainst: (db.reports || []).filter(report => report.targetType === "account" && report.targetId === publicId).length
++        };
++      }).filter(Boolean);
++      return reply(200, { users });
++    }
++    if (method === "POST" && path === "/api/admin/user-action") {
++      if (!isAdminUser(user)) return reply(403, { error: "Admin access required." });
++      const publicId = validId(data.userId);
++      const targetKey = accountKeyFromPublicId(publicId);
++      const target = targetKey ? db.users.find(item => `user-${item.id}` === targetKey) : null;
++      if (!target) return reply(404, { error: "Account not found." });
++      if (user && publicId === publicMemberId(`user-${user.id}`) && (data.action === "suspend" || data.action === "warn")) return reply(403, { error: "You cannot moderate your own account." });
++      profile.ensureProfile(target);
++      const action = String(data.action || "").trim();
++      const reason = clean(data.reason, 300);
++      return await withLock("state-write", async () => {
++        db = await reloadState();
++        refreshDerivedState();
++        const lockedTarget = db.users.find(item => item.id === target.id) || target;
++        profile.ensureProfile(lockedTarget);
++        if (action === "warn") {
++          lockedTarget.warnings ||= [];
++          lockedTarget.warnings.push({ id: randomUUID(), reason: reason || "Warning issued by administrator.", by: user?.id || "token", createdAt: new Date().toISOString() });
++          lockedTarget.warnings = lockedTarget.warnings.slice(-50);
++          auditAdmin(user, "warn-user", "user", publicId, reason);
++        } else if (action === "suspend") {
++          const until = data.until ? new Date(data.until).toISOString() : new Date(Date.now() + 24 * 60 * 60 * 1000).toISOString();
++          lockedTarget.suspension = { reason: reason || "Suspended by administrator.", until, by: user?.id || "token", createdAt: new Date().toISOString() };
++          auditAdmin(user, "suspend-user", "user", publicId, `${reason} until ${until}`);
++        } else if (action === "unsuspend" || action === "lift-suspension") {
++          delete lockedTarget.suspension;
++          auditAdmin(user, "unsuspend-user", "user", publicId, reason);
++        } else {
++          return reply(400, { error: "Choose a valid moderation action." });
++        }
++        db.users = db.users.map(item => item.id === lockedTarget.id ? lockedTarget : item);
++        if (!db.users.some(item => item.id === lockedTarget.id)) db.users.push(lockedTarget);
++        const authRecord = await store.get(`auth/users/${lockedTarget.id}`, { type: "json", consistency: "strong" });
++        if (authRecord) { profile.ensureProfile(authRecord); if (action === "warn") { authRecord.warnings = lockedTarget.warnings; } else if (action === "suspend") { authRecord.suspension = lockedTarget.suspension; } else { delete authRecord.suspension; } await store.setJSON(`auth/users/${lockedTarget.id}`, authRecord); }
++        await save();
++        return reply(200, { ok: true, user: { id: publicId, accountStatus: lockedTarget.suspension ? "suspended" : "active", suspension: lockedTarget.suspension || null } });
++      });
++    }
++    if (method === "GET" && path === "/api/admin/reports") {
++      if (!isAdminUser(user)) return reply(403, { error: "Admin access required." });
++      const status = String(url.searchParams.get("status") || "").toLowerCase().trim();
++      const category = String(url.searchParams.get("category") || "").toLowerCase().trim();
++      const reports = (db.reports || []).filter(item => (!status || item.status === status) && (!category || item.category === category)).map(item => ({ id: item.id, targetType: item.targetType, targetId: item.targetId, category: item.category, details: item.details, evidence: item.evidence || "", status: item.status, createdAt: item.createdAt, decision: item.decision || "", notes: item.notes || [], reviewer: item.reviewer || "", resolvedAt: item.resolvedAt || "" }));
++      return reply(200, { reports });
++    }
++    if (method === "POST" && path === "/api/admin/reports/decision") {
++      if (!isAdminUser(user)) return reply(403, { error: "Admin access required." });
++      const reportId = validId(data.reportId);
++      const report = (db.reports || []).find(item => item.id === reportId);
++      if (!report) return reply(404, { error: "Report not found." });
++      const action = String(data.action || data.decision || "").toLowerCase().trim();
++      return await withLock("state-write", async () => {
++        db = await reloadState();
++        refreshDerivedState();
++        const lockedReport = (db.reports || []).find(item => item.id === reportId);
++        if (!lockedReport) return reply(404, { error: "Report not found." });
++        if (action === "resolve") lockedReport.status = "resolved";
++        else if (action === "dismiss") lockedReport.status = "dismissed";
++        else if (action === "note") lockedReport.status = lockedReport.status || "open";
++        else return reply(400, { error: "Choose a valid report action." });
++        lockedReport.decision = clean(data.decision || action, 120);
++        lockedReport.notes ||= [];
++        if (data.notes) lockedReport.notes.push({ text: clean(data.notes, 500), by: user?.id || "token", createdAt: new Date().toISOString() });
++        lockedReport.reviewer = user?.id || "token";
++        lockedReport.resolvedAt = new Date().toISOString();
++        db.reports = db.reports.map(item => item.id === lockedReport.id ? lockedReport : item);
++        auditAdmin(user, `report-${lockedReport.status}`, "report", lockedReport.id, lockedReport.decision);
++        await save();
++        return reply(200, { ok: true, report: { id: lockedReport.id, status: lockedReport.status } });
++      });
++    }
++    if (method === "GET" && path === "/api/admin/servers") {
++      if (!isAdminUser(user)) return reply(403, { error: "Admin access required." });
++      const servers = (db.servers || []).map(server => {
++        const ownerUser = typeof server.ownerId === "string" ? (db.users || []).find(item => item.id === server.ownerId) : null;
++        return { id: server.id, name: server.name, emoji: server.emoji || "✳", memberCount: (server.memberKeys || []).length, channelCount: (server.channels || []).length, owner: ownerUser ? publicMemberId(`user-${ownerUser.id}`) : (server.ownerId || ""), createdAt: server.createdAt || "" };
++      });
++      return reply(200, { servers });
++    }
++    if (method === "GET" && path === "/api/admin/health") {
++      if (!isAdminUser(user)) return reply(403, { error: "Admin access required." });
++      const started = Date.now();
++      const messages = Object.values(db.messages || {}).reduce((total, list) => total + (Array.isArray(list) ? list.length : 0), 0);
++      let storageConnected = true;
++      try { await store.get("state", { type: "json", consistency: "strong" }); } catch { storageConnected = false; }
++      return reply(200, {
++        ok: true, service: "orbit-chat", release: "turbochat-21", timestamp: new Date().toISOString(),
++        measured: { api: "available", storage: storageConnected ? "connected" : "unavailable", responseTimeMs: Date.now() - started, onlineMembers: Object.keys(db.presence || {}).length, voicePeers: Object.keys(db.voicePeers || {}).length },
++        estimates: { redisCommandUsage: "Estimated from request patterns; not directly measured.", uptimeSeconds: "Not meaningful for serverless instances." },
++        counts: { registeredAccounts: (db.users || []).length, servers: (db.servers || []).length, conversations: (db.conversations || []).length, messages, openReports: (db.reports || []).filter(item => item.status === "open").length },
++        recentErrors: []
++      });
++    }
++    if (method === "GET" && path === "/api/admin/storage") {
++      if (!isAdminUser(user)) return reply(403, { error: "Admin access required." });
++      let imageCount = 0, imageSize = 0;
++      try {
++        const listed = await store.list({ prefix: "profile-images/" });
++        const blobs = Array.isArray(listed?.blobs) ? listed.blobs : [];
++        imageCount = blobs.length;
++        // Size is not included in list; estimate from state if present.
++      } catch {}
++      const stateBytes = JSON.stringify(db).length;
++      return reply(200, { type: "hosted", redisConfigured: typeof store.increment === "function", stateBytes, images: { count: imageCount, bytes: imageSize, note: "Image bytes are not returned by list; count is measured." } });
++    }
++    if (method === "GET" && path === "/api/admin/audit") {
++      if (!isAdminUser(user)) return reply(403, { error: "Admin access required." });
++      const limit = Math.min(200, Math.max(1, Number(url.searchParams.get("limit")) || 100));
++      return reply(200, { entries: (db.adminAudit || []).slice(0, limit) });
++    }
++    if (method === "GET" && path === "/api/admin/settings") {
++      if (!isAdminUser(user)) return reply(403, { error: "Admin access required." });
++      return reply(200, { adminTokenConfigured: !!process.env.TURBOCHAT_ADMIN_TOKEN, storageMode: "hosted", limits: { ordinaryBodyBytes: profile.PROFILE_LIMITS.ordinaryBodyBytes, profileBodyBytes: profile.PROFILE_LIMITS.profileBodyBytes, avatarBytes: profile.PROFILE_LIMITS.avatarBytes, bannerBytes: profile.PROFILE_LIMITS.bannerBytes } });
++    }
++
+     // Leaving must always work, so a person with an ended session can still clean up their call entry.
+     if (path.startsWith("/api/voice/") && method === "POST" && path !== "/api/voice/leave" && staleSession(request, user)) return reply(401, { error: signedOutError });
+     if (path.startsWith("/api/voice/") && method === "POST" && path !== "/api/voice/leave") {
+diff --git a/scripts/build-netlify.js b/scripts/build-netlify.js
+index 0da334f..ee25bcb 100644
+--- a/scripts/build-netlify.js
++++ b/scripts/build-netlify.js
+@@ -8,7 +8,7 @@ fs.rmSync(publish, { recursive: true, force: true });
+ fs.mkdirSync(publish, { recursive: true });
+ // Keep the old asset URLs valid for older pages, but new HTML always gets a
+ // matched content-addressed script and a single stylesheet from this build.
+-for (const file of ["app.js", "styles.css", "brand.css", "showcase.css", "manifest.webmanifest"]) fs.copyFileSync(path.join(root, file), path.join(publish, file));
++for (const file of ["app.js", "styles.css", "brand.css", "showcase.css", "manifest.webmanifest", "admin.js", "admin.css", "admin.html"]) fs.copyFileSync(path.join(root, file), path.join(publish, file));
+ const manifest = {};
+ for (const [kind, source] of [["stylesheet", "styles.css"], ["script", "app.js"]]) {
+   const contents = fs.readFileSync(path.join(root, source));
+diff --git a/server.js b/server.js
+index 77dbfbb..c15e5fa 100644
+--- a/server.js
++++ b/server.js
+@@ -46,7 +46,7 @@ function rejectWhenLimited(res, entry) {
+ // A request that still carries a session cookie but no valid session must not act as a guest.
+ const staleSession = (req, user) => !user && /(?:^|;)\s*orbit_session=/.test(req.headers.cookie || "");
+ const signedOutError = "Your sign-in has ended. Sign in again, or sign out to continue as a guest.";
+-const emptyStore = () => ({ users: [], messages: {}, rooms: [], parties: [], servers: [], music: null, sessions: {}, friendships: [], friendRequests: [], blocks: [], conversations: [] });
++const emptyStore = () => ({ users: [], messages: {}, rooms: [], parties: [], servers: [], music: null, sessions: {}, friendships: [], friendRequests: [], blocks: [], conversations: [], adminAudit: [], reports: [] });
+ let store = emptyStore();
+ let deletions = { users: {}, parties: {} };
+ try { deletions = { ...deletions, ...JSON.parse(fs.readFileSync(deletionFile, "utf8")) }; }
+@@ -146,10 +146,19 @@ function cookie(req, key) {
+   try { return part ? decodeURIComponent(part.slice(key.length + 1)) : ""; } catch { return ""; }
+ }
+ const sessionKey = token => crypto.createHash("sha256").update(token).digest("hex");
++function activeSuspension(user) {
++  if (!user?.suspension?.until) return false;
++  if (Date.parse(user.suspension.until) <= Date.now()) { delete user.suspension; return false; }
++  return true;
++}
+ function userFor(req) {
+   const token = cookie(req, "orbit_session");
+   const session = token && store.sessions?.[sessionKey(token)];
+-  return session && !deletions.users[session.userId] && session.expiresAt > Date.now() ? store.users.find(user => user.id === session.userId) || null : null;
++  if (!session || deletions.users[session.userId] || session.expiresAt <= Date.now()) return null;
++  const user = store.users.find(item => item.id === session.userId) || null;
++  if (!user || activeSuspension(user)) return null;
++  profile.ensureProfile(user);
++  return user;
+ }
+ function createSession(req, userId) {
+   store.sessions ||= {};
+@@ -183,6 +192,11 @@ function isAdminUser(user, req) {
+   if (token && req && req.headers && req.headers["x-admin-token"] === token) return true;
+   return false;
+ }
++function auditAdmin(actor, action, targetType, targetId, details) {
++  store.adminAudit ||= [];
++  store.adminAudit.unshift({ id: crypto.randomUUID(), actorId: actor?.id || "", actorName: actor?.name || "Token admin", action, targetType: String(targetType || ""), targetId: String(targetId || ""), details: String(details || "").slice(0, 500), createdAt: new Date().toISOString() });
++  store.adminAudit = store.adminAudit.slice(0, 500);
++}
+ const publicMemberId = value => crypto.createHash("sha256").update(`member:${value}`).digest("hex").slice(0, 24);
+ // Public payloads carry opaque member IDs and a per-viewer "you" flag, never the identity key.
+ function publicMemberEntry(item, who) {
+@@ -514,7 +528,7 @@ const server = http.createServer(async (req, res) => {
+   try {
+     if (req.method === "GET" && ["/health", "/api/health"].includes(url.pathname)) return sendJson(res, 200, { ok: true, service: "orbit-chat", release: "turbochat-21", features: { messageReplies: true, messageDeliveryIds: true, messageEdit: true, safeSelfCleanup: true, serverManagement: true } });
+     if (req.method === "GET" && url.pathname === "/api/events") return live(req, res, url);
+-    if (req.method === "GET" && url.pathname === "/api/me") { const user = userFor(req); return sendJson(res, 200, { user: safeUser(user), sessionEnded: staleSession(req, user) }); }
++    if (req.method === "GET" && url.pathname === "/api/me") { const user = userFor(req); const safe = safeUser(user); if (safe) safe.isAdmin = isAdminUser(user, req); return sendJson(res, 200, { user: safe, sessionEnded: staleSession(req, user) }); }
+     if ((req.method === "GET" || req.method === "HEAD") && url.pathname.startsWith(profile.MANAGED_IMAGE_PATH)) {
+       const id = profile.managedImageIdFromUrl(url.pathname);
+       const image = id ? readProfileImage(id) : null;
+@@ -1083,6 +1097,8 @@ const server = http.createServer(async (req, res) => {
+       // Hash even for unknown emails so response time does not reveal which emails have accounts.
+       const attemptHash = candidate && password.length <= 128 ? await scrypt(password, candidate.salt, 64) : await scrypt(password, dummySalt, 64);
+       if (!candidate || password.length > 128 || !attemptHash.equals(Buffer.from(candidate.passwordHash, "hex")) || deletions.users[candidate.id]) { loginEntry.count++; return sendJson(res, 401, { error: "Email or password didn’t match." }); }
++      profile.ensureProfile(candidate);
++      if (activeSuspension(candidate)) { loginEntry.count++; return sendJson(res, 403, { error: `Account suspended until ${candidate.suspension.until}.` }); }
+       loginEntry.count = 0;
+       migrateGuestMemberships(data.guestId, user.id); if (data.guestId) persist();
+       const token = createSession(req, user.id); return sendJson(res, 200, { user: safeUser(user) }, { "Set-Cookie": cookieHeader(token, req) });
+@@ -1237,12 +1253,180 @@ const server = http.createServer(async (req, res) => {
+       const target = targetKey ? store.users.find(item => `user-${item.id}` === targetKey) : null;
+       if (!target) return sendJson(res, 404, { error: "Account not found." });
+       if (!profile.TRUSTED_BADGES.includes(badge)) return sendJson(res, 400, { error: "Choose a valid trusted badge." });
++      if (admin && publicId === publicMemberId(`user-${admin.id}`)) return sendJson(res, 403, { error: "You cannot grant or revoke trusted badges for your own account." });
+       profile.ensureProfile(target);
+       profile.setTrustedBadge(target, badge, enabled);
++      auditAdmin(admin, enabled ? "grant-trusted-badge" : "revoke-trusted-badge", "user", publicId, badge);
+       persist();
+       broadcast({ type: "profile", profileId: publicId, name: target.name, displayName: target.displayName || target.name, emoji: target.emoji || "✦", avatarUrl: target.avatarUrl || "" });
+       return sendJson(res, 200, { ok: true, user: { id: publicId, trustedBadges: [...(target.trustedBadges || [])] } });
+     }
++        if (req.method === "POST" && url.pathname === "/api/reports") {
++      const user = userFor(req);
++      if (!user) return sendJson(res, 401, { error: "Sign in before reporting." });
++      const data = await readBody(req);
++      const targetType = String(data.targetType || "").trim();
++      const targetId = safeId(data.targetId) || text(data.targetId, 120);
++      const category = String(data.category || "").trim().toLowerCase();
++      const allowedTypes = new Set(["message", "account", "server"]);
++      const allowedCategories = new Set(["spam", "harassment", "impersonation", "inappropriate", "scam", "abuse", "other"]);
++      if (!allowedTypes.has(targetType)) return sendJson(res, 400, { error: "Choose a valid report target." });
++      if (!allowedCategories.has(category)) return sendJson(res, 400, { error: "Choose a valid report category." });
++      const details = text(data.details, 500);
++      store.reports ||= [];
++      const report = { id: crypto.randomUUID(), targetType, targetId, category, details, status: "open", createdAt: new Date().toISOString(), reporterKey: `user-${user.id}`, reporterLabel: "Anonymous reporter", notes: [] };
++      if (targetType === "message") {
++        for (const channel of Object.keys(store.messages || {})) {
++          const msg = (store.messages[channel] || []).find(item => item.id === targetId);
++          if (msg) { report.evidence = text(msg.text, 500); report.channel = channel; break; }
++        }
++      } else if (targetType === "account") {
++        const targetUser = (store.users || []).find(item => publicMemberId(`user-${item.id}`) === targetId || item.id === targetId);
++        if (targetUser) { profile.ensureProfile(targetUser); report.evidence = `${targetUser.name} (${targetUser.username})`; }
++      } else if (targetType === "server") {
++        const server = (store.servers || []).find(item => item.id === targetId);
++        if (server) report.evidence = `${server.name} (${server.id})`;
++      }
++      store.reports.unshift(report);
++      store.reports = store.reports.slice(0, 1000);
++      persist();
++      return sendJson(res, 201, { ok: true, report: { id: report.id, status: report.status } });
++    }
++    if (req.method === "GET" && url.pathname === "/api/admin/overview") {
++      const admin = userFor(req);
++      if (!isAdminUser(admin, req)) return sendJson(res, 403, { error: "Admin access required." });
++      const messages = Object.values(store.messages || {}).reduce((total, list) => total + (Array.isArray(list) ? list.length : 0), 0);
++      return sendJson(res, 200, {
++        service: "orbit-chat", release: "turbochat-21", timestamp: new Date().toISOString(),
++        counts: { registeredAccounts: (store.users || []).length, servers: (store.servers || []).length, conversations: (store.conversations || []).length, messages, onlineMembers: online.size, voicePeers: voicePeers.size, openReports: (store.reports || []).filter(item => item.status === "open").length, auditEntries: (store.adminAudit || []).length },
++        storage: { type: "local", dataFile, deletionsFile: deletionFile, imageDirectory: imageDir }
++      });
++    }
++    if (req.method === "GET" && url.pathname === "/api/admin/users") {
++      const admin = userFor(req);
++      if (!isAdminUser(admin, req)) return sendJson(res, 403, { error: "Admin access required." });
++      const query = String(url.searchParams.get("q") || "").toLowerCase().trim();
++      const statusFilter = String(url.searchParams.get("status") || "").toLowerCase().trim();
++      const users = (store.users || []).map(item => {
++        profile.ensureProfile(item);
++        const suspended = Boolean(item.suspension?.until && Date.parse(item.suspension.until) > Date.now());
++        const accountStatus = suspended ? "suspended" : "active";
++        if (statusFilter && statusFilter !== accountStatus) return null;
++        const publicId = publicMemberId(`user-${item.id}`);
++        if (query && ![item.name, item.username, item.email, publicId].some(value => String(value || "").toLowerCase().includes(query))) return null;
++        return {
++          id: publicId, rawId: item.id, name: item.name, username: item.username, email: item.email,
++          accountStatus, suspension: suspended ? item.suspension : null,
++          warningCount: Array.isArray(item.warnings) ? item.warnings.length : 0,
++          warnings: Array.isArray(item.warnings) ? item.warnings.slice(-10) : [],
++          trustedBadges: [...(item.trustedBadges || [])],
++          cosmeticBadges: [...(item.cosmeticBadges || [])],
++          createdAt: item.createdAt || "",
++          reportsAgainst: (store.reports || []).filter(report => report.targetType === "account" && report.targetId === publicId).length
++        };
++      }).filter(Boolean);
++      return sendJson(res, 200, { users });
++    }
++    if (req.method === "POST" && url.pathname === "/api/admin/user-action") {
++      const admin = userFor(req);
++      if (!isAdminUser(admin, req)) return sendJson(res, 403, { error: "Admin access required." });
++      const data = await readBody(req);
++      const publicId = safeId(data.userId);
++      const targetKey = accountKeyFromPublicId(publicId);
++      const target = targetKey ? store.users.find(item => `user-${item.id}` === targetKey) : null;
++      if (!target) return sendJson(res, 404, { error: "Account not found." });
++      if (admin && publicId === publicMemberId(`user-${admin.id}`) && (data.action === "suspend" || data.action === "warn")) return sendJson(res, 403, { error: "You cannot moderate your own account." });
++      profile.ensureProfile(target);
++      const action = String(data.action || "").trim();
++      const reason = text(data.reason, 300);
++      if (action === "warn") {
++        target.warnings ||= [];
++        target.warnings.push({ id: crypto.randomUUID(), reason: reason || "Warning issued by administrator.", by: admin?.id || "token", createdAt: new Date().toISOString() });
++        target.warnings = target.warnings.slice(-50);
++        auditAdmin(admin, "warn-user", "user", publicId, reason);
++      } else if (action === "suspend") {
++        const until = data.until ? new Date(data.until).toISOString() : new Date(Date.now() + 24 * 60 * 60 * 1000).toISOString();
++        target.suspension = { reason: reason || "Suspended by administrator.", until, by: admin?.id || "token", createdAt: new Date().toISOString() };
++        auditAdmin(admin, "suspend-user", "user", publicId, `${reason} until ${until}`);
++      } else if (action === "unsuspend" || action === "lift-suspension") {
++        delete target.suspension;
++        auditAdmin(admin, "unsuspend-user", "user", publicId, reason);
++      } else {
++        return sendJson(res, 400, { error: "Choose a valid moderation action." });
++      }
++      persist();
++      return sendJson(res, 200, { ok: true, user: { id: publicId, accountStatus: target.suspension ? "suspended" : "active", suspension: target.suspension || null } });
++    }
++    if (req.method === "GET" && url.pathname === "/api/admin/reports") {
++      const admin = userFor(req);
++      if (!isAdminUser(admin, req)) return sendJson(res, 403, { error: "Admin access required." });
++      const status = String(url.searchParams.get("status") || "").toLowerCase().trim();
++      const category = String(url.searchParams.get("category") || "").toLowerCase().trim();
++      const reports = (store.reports || []).filter(item => (!status || item.status === status) && (!category || item.category === category)).map(item => ({ id: item.id, targetType: item.targetType, targetId: item.targetId, category: item.category, details: item.details, evidence: item.evidence || "", status: item.status, createdAt: item.createdAt, decision: item.decision || "", notes: item.notes || [], reviewer: item.reviewer || "", resolvedAt: item.resolvedAt || "" }));
++      return sendJson(res, 200, { reports });
++    }
++    if (req.method === "POST" && url.pathname === "/api/admin/reports/decision") {
++      const admin = userFor(req);
++      if (!isAdminUser(admin, req)) return sendJson(res, 403, { error: "Admin access required." });
++      const data = await readBody(req);
++      const report = (store.reports || []).find(item => item.id === safeId(data.reportId));
++      if (!report) return sendJson(res, 404, { error: "Report not found." });
++      const action = String(data.action || data.decision || "").toLowerCase().trim();
++      if (action === "resolve") report.status = "resolved";
++      else if (action === "dismiss") report.status = "dismissed";
++      else if (action === "note") report.status = report.status || "open";
++      else return sendJson(res, 400, { error: "Choose a valid report action." });
++      report.decision = text(data.decision || action, 120);
++      report.notes ||= [];
++      if (data.notes) report.notes.push({ text: text(data.notes, 500), by: admin?.id || "token", createdAt: new Date().toISOString() });
++      report.reviewer = admin?.id || "token";
++      report.resolvedAt = new Date().toISOString();
++      auditAdmin(admin, `report-${report.status}`, "report", report.id, report.decision);
++      persist();
++      return sendJson(res, 200, { ok: true, report: { id: report.id, status: report.status } });
++    }
++    if (req.method === "GET" && url.pathname === "/api/admin/servers") {
++      const admin = userFor(req);
++      if (!isAdminUser(admin, req)) return sendJson(res, 403, { error: "Admin access required." });
++      const servers = (store.servers || []).map(server => {
++        const ownerUser = typeof server.ownerId === "string" ? store.users.find(item => item.id === server.ownerId) : null;
++        return { id: server.id, name: server.name, emoji: server.emoji || "✳", memberCount: (server.memberKeys || []).length, channelCount: (server.channels || []).length, owner: ownerUser ? publicMemberId(`user-${ownerUser.id}`) : (server.ownerId || ""), createdAt: server.createdAt || "" };
++      });
++      return sendJson(res, 200, { servers });
++    }
++    if (req.method === "GET" && url.pathname === "/api/admin/health") {
++      const admin = userFor(req);
++      if (!isAdminUser(admin, req)) return sendJson(res, 403, { error: "Admin access required." });
++      const started = Date.now();
++      const messages = Object.values(store.messages || {}).reduce((total, list) => total + (Array.isArray(list) ? list.length : 0), 0);
++      return sendJson(res, 200, {
++        ok: true, service: "orbit-chat", release: "turbochat-21", timestamp: new Date().toISOString(),
++        measured: { api: "available", storage: "connected", uptimeSeconds: Math.round(process.uptime()), responseTimeMs: Date.now() - started, onlineMembers: online.size, voicePeers: voicePeers.size },
++        estimates: { redisCommandUsage: "Not applicable for local Node.js storage." },
++        counts: { registeredAccounts: (store.users || []).length, servers: (store.servers || []).length, conversations: (store.conversations || []).length, messages, openReports: (store.reports || []).filter(item => item.status === "open").length },
++        recentErrors: []
++      });
++    }
++    if (req.method === "GET" && url.pathname === "/api/admin/storage") {
++      const admin = userFor(req);
++      if (!isAdminUser(admin, req)) return sendJson(res, 403, { error: "Admin access required." });
++      let imageSize = 0, imageCount = 0;
++      try { for (const name of fs.readdirSync(imageDir)) { const stat = fs.statSync(path.join(imageDir, name)); if (stat.isFile()) { imageCount++; imageSize += stat.size; } } } catch {}
++      const statOf = file => { try { return fs.statSync(file).size; } catch { return 0; } };
++      return sendJson(res, 200, { type: "local", files: { dataFile: { path: dataFile, bytes: statOf(dataFile) }, deletionsFile: { path: deletionFile, bytes: statOf(deletionFile) } }, images: { directory: imageDir, count: imageCount, bytes: imageSize } });
++    }
++    if (req.method === "GET" && url.pathname === "/api/admin/audit") {
++      const admin = userFor(req);
++      if (!isAdminUser(admin, req)) return sendJson(res, 403, { error: "Admin access required." });
++      const limit = Math.min(200, Math.max(1, Number(url.searchParams.get("limit")) || 100));
++      return sendJson(res, 200, { entries: (store.adminAudit || []).slice(0, limit) });
++    }
++    if (req.method === "GET" && url.pathname === "/api/admin/settings") {
++      const admin = userFor(req);
++      if (!isAdminUser(admin, req)) return sendJson(res, 403, { error: "Admin access required." });
++      return sendJson(res, 200, { adminTokenConfigured: !!process.env.TURBOCHAT_ADMIN_TOKEN, storageMode: "local", limits: { ordinaryBodyBytes: profile.PROFILE_LIMITS.ordinaryBodyBytes, profileBodyBytes: profile.PROFILE_LIMITS.profileBodyBytes, avatarBytes: profile.PROFILE_LIMITS.avatarBytes, bannerBytes: profile.PROFILE_LIMITS.bannerBytes } });
++    }
++
+     if (req.method === "POST" && url.pathname.startsWith("/api/voice/")) {
+       const data = await readBody(req), who = identity(req, data), room = safeId(data.room), peerId = safeId(data.peerId);
+       // Leaving must always work, so a person with an ended session can still clean up their call entry.

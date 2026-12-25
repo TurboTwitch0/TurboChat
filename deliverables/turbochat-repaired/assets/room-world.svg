@@ -1,0 +1,130 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 800 450" role="img" aria-label="A glowing globe in a lively plaza with colorful speech bubbles">
+  <defs>
+    <linearGradient id="sky" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#130b3d"/>
+      <stop offset=".55" stop-color="#3a2390"/>
+      <stop offset="1" stop-color="#a04fd0"/>
+    </linearGradient>
+    <radialGradient id="glow" cx="50%" cy="48%" r="52%">
+      <stop offset="0" stop-color="#ffe29a" stop-opacity=".9"/>
+      <stop offset=".42" stop-color="#ff9ad5" stop-opacity=".4"/>
+      <stop offset="1" stop-color="#ff9ad5" stop-opacity="0"/>
+    </radialGradient>
+    <radialGradient id="globe" cx="38%" cy="30%" r="75%">
+      <stop offset="0" stop-color="#b9fff1"/>
+      <stop offset=".45" stop-color="#4fd8d2"/>
+      <stop offset="1" stop-color="#3b3bb8"/>
+    </radialGradient>
+    <linearGradient id="ground" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#2c1d6b"/>
+      <stop offset="1" stop-color="#120b30"/>
+    </linearGradient>
+    <linearGradient id="ring" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#ffd27d"/>
+      <stop offset="1" stop-color="#ff7ac8"/>
+    </linearGradient>
+  </defs>
+  <rect width="800" height="450" fill="url(#sky)"/>
+  <circle cx="400" cy="215" r="285" fill="url(#glow)"/>
+  <g fill="#fff" opacity=".85">
+    <circle cx="70" cy="60" r="2.2"/><circle cx="150" cy="38" r="1.6"/><circle cx="228" cy="84" r="2"/><circle cx="300" cy="42" r="1.4"/>
+    <circle cx="520" cy="52" r="2"/><circle cx="600" cy="30" r="1.5"/><circle cx="676" cy="70" r="2.3"/><circle cx="742" cy="46" r="1.6"/>
+    <circle cx="64" cy="152" r="1.5"/><circle cx="748" cy="140" r="1.8"/><circle cx="358" cy="26" r="1.3"/><circle cx="452" cy="70" r="1.5"/>
+  </g>
+  <g fill="#ffe6a6">
+    <path d="M118 96l4 10 10 4-10 4-4 10-4-10-10-4 10-4z"/>
+    <path d="M690 112l3 8 8 3-8 3-3 8-3-8-8-3 8-3z"/>
+    <path d="M262 150l2.5 6 6 2.5-6 2.5-2.5 6-2.5-6-6-2.5 6-2.5z" opacity=".8"/>
+  </g>
+  <!-- skyline -->
+  <g fill="#22165c" opacity=".9">
+    <rect x="0" y="268" width="56" height="182" rx="6"/><rect x="48" y="300" width="44" height="150" rx="6"/><rect x="86" y="244" width="40" height="206" rx="6"/>
+    <rect x="122" y="290" width="52" height="160" rx="6"/><rect x="168" y="270" width="34" height="180" rx="6"/>
+    <rect x="614" y="256" width="44" height="194" rx="6"/><rect x="654" y="296" width="52" height="154" rx="6"/><rect x="700" y="238" width="40" height="212" rx="6"/>
+    <rect x="736" y="286" width="64" height="164" rx="6"/><rect x="590" y="306" width="34" height="144" rx="6"/>
+  </g>
+  <g fill="#ffd27d" opacity=".75">
+    <rect x="16" y="292" width="8" height="10" rx="2"/><rect x="34" y="318" width="8" height="10" rx="2"/><rect x="64" y="322" width="8" height="10" rx="2"/>
+    <rect x="100" y="270" width="8" height="10" rx="2"/><rect x="106" y="320" width="8" height="10" rx="2"/><rect x="142" y="312" width="8" height="10" rx="2"/>
+    <rect x="628" y="286" width="8" height="10" rx="2"/><rect x="672" y="322" width="8" height="10" rx="2"/><rect x="716" y="264" width="8" height="10" rx="2"/>
+    <rect x="724" y="318" width="8" height="10" rx="2"/><rect x="760" y="316" width="8" height="10" rx="2"/>
+  </g>
+  <g fill="#ff8ad1" opacity=".6">
+    <rect x="26" y="346" width="8" height="10" rx="2"/><rect x="76" y="350" width="8" height="10" rx="2"/><rect x="140" y="352" width="8" height="10" rx="2"/>
+    <rect x="640" y="352" width="8" height="10" rx="2"/><rect x="686" y="354" width="8" height="10" rx="2"/><rect x="744" y="348" width="8" height="10" rx="2"/>
+  </g>
+  <!-- plaza -->
+  <ellipse cx="400" cy="416" rx="430" ry="96" fill="url(#ground)"/>
+  <ellipse cx="400" cy="398" rx="238" ry="40" fill="#3a2a8a" opacity=".75"/>
+  <ellipse cx="400" cy="392" rx="168" ry="26" fill="#5a44bf" opacity=".45"/>
+  <!-- orbit ring behind globe -->
+  <ellipse cx="400" cy="214" rx="158" ry="46" fill="none" stroke="url(#ring)" stroke-width="5" opacity=".85" transform="rotate(-16 400 214)"/>
+  <ellipse cx="400" cy="214" rx="186" ry="58" fill="none" stroke="#9ff3e6" stroke-width="2" opacity=".35" transform="rotate(14 400 214)"/>
+  <!-- globe -->
+  <circle cx="400" cy="214" r="104" fill="url(#globe)"/>
+  <g fill="none" stroke="#ffffff" stroke-opacity=".45" stroke-width="3">
+    <ellipse cx="400" cy="214" rx="104" ry="38"/>
+    <ellipse cx="400" cy="214" rx="104" ry="74"/>
+    <ellipse cx="400" cy="214" rx="46" ry="104"/>
+    <ellipse cx="400" cy="214" rx="82" ry="104"/>
+    <path d="M296 214h208"/>
+  </g>
+  <path d="M322 150c24 14 30 34 62 30s44 22 66 14c18-7 24-26 40-28-22-34-58-56-100-56-26 0-50 10-68 40z" fill="#ffffff" opacity=".22"/>
+  <circle cx="400" cy="214" r="104" fill="none" stroke="#ffffff" stroke-opacity=".5" stroke-width="2"/>
+  <g fill="#ffffff" opacity=".55">
+    <circle cx="362" cy="170" r="14"/><circle cx="452" cy="252" r="18"/><circle cx="420" cy="146" r="8"/>
+  </g>
+  <!-- speech bubbles -->
+  <g>
+    <g transform="translate(118 128) rotate(-8)">
+      <rect x="0" y="0" width="104" height="58" rx="20" fill="#ff7f9f"/>
+      <path d="M26 56l6 22 20-22z" fill="#ff7f9f"/>
+      <circle cx="32" cy="29" r="6" fill="#fff"/><circle cx="52" cy="29" r="6" fill="#fff"/><circle cx="72" cy="29" r="6" fill="#fff"/>
+    </g>
+    <g transform="translate(568 104) rotate(7)">
+      <rect x="0" y="0" width="112" height="60" rx="22" fill="#57e0c6"/>
+      <path d="M80 58l4 24 18-22z" fill="#57e0c6"/>
+      <circle cx="36" cy="30" r="6.5" fill="#0d2b2a"/><circle cx="58" cy="30" r="6.5" fill="#0d2b2a"/><circle cx="80" cy="30" r="6.5" fill="#0d2b2a"/>
+    </g>
+    <g transform="translate(590 208) rotate(-4)">
+      <rect x="0" y="0" width="92" height="52" rx="19" fill="#ffd27d"/>
+      <path d="M22 50l2 22 18-20z" fill="#ffd27d"/>
+      <circle cx="30" cy="26" r="5.5" fill="#5a3400"/><circle cx="48" cy="26" r="5.5" fill="#5a3400"/><circle cx="66" cy="26" r="5.5" fill="#5a3400"/>
+    </g>
+    <g transform="translate(108 236) rotate(5)">
+      <rect x="0" y="0" width="86" height="48" rx="18" fill="#b79bff"/>
+      <path d="M60 46l6 22 14-20z" fill="#b79bff"/>
+      <circle cx="28" cy="24" r="5" fill="#21124a"/><circle cx="44" cy="24" r="5" fill="#21124a"/><circle cx="60" cy="24" r="5" fill="#21124a"/>
+    </g>
+  </g>
+  <!-- people around the plaza -->
+  <g>
+    <g transform="translate(250 360)">
+      <circle cx="22" cy="18" r="17" fill="#ffcf9e"/><path d="M6 15a17 17 0 0 1 32-4c-8 2-20 0-32 4z" fill="#3b2340"/>
+      <path d="M-2 74c0-26 10-40 24-40s24 14 24 40z" fill="#ff7f9f"/>
+      <circle cx="16" cy="16" r="2.2" fill="#2a1a33"/><circle cx="28" cy="16" r="2.2" fill="#2a1a33"/><path d="M17 24c3 3 7 3 10 0" stroke="#2a1a33" stroke-width="2" fill="none" stroke-linecap="round"/>
+    </g>
+    <g transform="translate(310 378)">
+      <circle cx="20" cy="16" r="15" fill="#b97952"/><path d="M5 14a15 15 0 0 1 30 0c0-8-6-12-15-12S5 6 5 14z" fill="#1f1530"/>
+      <path d="M-2 60c0-22 8-34 22-34s22 12 22 34z" fill="#57e0c6"/>
+    </g>
+    <g transform="translate(430 380)">
+      <circle cx="22" cy="17" r="16" fill="#f2b48c"/><path d="M8 10c6-9 24-9 30 1-6-2-10-4-15-4s-9 2-15 3z" fill="#5a2c1d"/>
+      <path d="M-2 62c0-23 9-36 24-36s24 13 24 36z" fill="#ffd27d"/>
+    </g>
+    <g transform="translate(500 366)">
+      <circle cx="20" cy="16" r="15" fill="#8a5a3c"/><path d="M4 16a16 16 0 0 1 32 0c-8-6-24-6-32 0z" fill="#1b1034"/>
+      <path d="M-2 60c0-22 8-34 22-34s22 12 22 34z" fill="#b79bff"/>
+    </g>
+  </g>
+  <!-- foreground lanterns -->
+  <g>
+    <path d="M40 0v96" stroke="#ffd27d" stroke-width="2" opacity=".5"/>
+    <circle cx="40" cy="112" r="15" fill="#ffd27d"/><circle cx="40" cy="112" r="26" fill="#ffd27d" opacity=".18"/>
+    <path d="M760 0v72" stroke="#ff9ad5" stroke-width="2" opacity=".5"/>
+    <circle cx="760" cy="88" r="14" fill="#ff9ad5"/><circle cx="760" cy="88" r="25" fill="#ff9ad5" opacity=".18"/>
+  </g>
+  <g fill="#ffe6a6" opacity=".9">
+    <circle cx="248" cy="300" r="3"/><circle cx="560" cy="296" r="3"/><circle cx="330" cy="330" r="2.4"/><circle cx="486" cy="334" r="2.4"/>
+  </g>
+</svg>

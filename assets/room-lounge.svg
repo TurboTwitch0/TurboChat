@@ -1,0 +1,132 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 800 450" role="img" aria-label="A calm rooftop lounge at night with a crescent moon, cushions and string lights">
+  <defs>
+    <linearGradient id="sky" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#060a2b"/>
+      <stop offset=".5" stop-color="#232069"/>
+      <stop offset="1" stop-color="#6a4fb8"/>
+    </linearGradient>
+    <radialGradient id="moonGlow" cx="50%" cy="50%" r="50%">
+      <stop offset="0" stop-color="#fff3c4" stop-opacity=".85"/>
+      <stop offset=".6" stop-color="#ffe6a6" stop-opacity=".25"/>
+      <stop offset="1" stop-color="#ffe6a6" stop-opacity="0"/>
+    </radialGradient>
+    <linearGradient id="sea" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#2d2f86"/>
+      <stop offset="1" stop-color="#0e1140"/>
+    </linearGradient>
+    <linearGradient id="cushion" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#c9b6ff"/>
+      <stop offset="1" stop-color="#8a6cf0"/>
+    </linearGradient>
+    <linearGradient id="cushion2" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#ffb1c8"/>
+      <stop offset="1" stop-color="#d96aa6"/>
+    </linearGradient>
+    <linearGradient id="tea" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#ffd8a6"/>
+      <stop offset="1" stop-color="#e8875a"/>
+    </linearGradient>
+  </defs>
+  <rect width="800" height="450" fill="url(#sky)"/>
+  <circle cx="640" cy="112" r="160" fill="url(#moonGlow)"/>
+  <!-- stars -->
+  <g fill="#fff">
+    <circle cx="60" cy="52" r="2.4" opacity=".9"/><circle cx="144" cy="96" r="1.6" opacity=".8"/><circle cx="226" cy="40" r="2" opacity=".85"/>
+    <circle cx="310" cy="88" r="1.4" opacity=".7"/><circle cx="398" cy="52" r="2.3" opacity=".9"/><circle cx="472" cy="104" r="1.6" opacity=".8"/>
+    <circle cx="540" cy="42" r="1.8" opacity=".8"/><circle cx="720" cy="56" r="2" opacity=".85"/><circle cx="760" cy="170" r="1.5" opacity=".7"/>
+    <circle cx="110" cy="164" r="1.4" opacity=".7"/><circle cx="352" cy="150" r="1.8" opacity=".7"/><circle cx="684" cy="210" r="1.4" opacity=".6"/>
+  </g>
+  <g fill="#ffe6a6">
+    <path d="M268 60l4 10 10 4-10 4-4 10-4-10-10-4 10-4z"/>
+    <path d="M736 96l3 8 8 3-8 3-3 8-3-8-8-3 8-3z" opacity=".9"/>
+    <path d="M466 132l2.5 6 6 2.5-6 2.5-2.5 6-2.5-6-6-2.5 6-2.5z" opacity=".8"/>
+  </g>
+  <!-- crescent moon -->
+  <path d="M652 58a62 62 0 1 0 54 96 52 52 0 0 1-54-96z" fill="#fff0b8"/>
+  <circle cx="672" cy="92" r="6" fill="#ffe6a6" opacity=".55"/>
+  <circle cx="696" cy="126" r="4" fill="#ffe6a6" opacity=".5"/>
+  <!-- distant clouds -->
+  <g fill="#8f86e0" opacity=".25">
+    <ellipse cx="130" cy="220" rx="110" ry="18"/><ellipse cx="430" cy="206" rx="140" ry="16"/>
+  </g>
+  <!-- skyline -->
+  <g fill="#151444">
+    <rect x="0" y="272" width="52" height="178" rx="5"/><rect x="46" y="306" width="48" height="144" rx="5"/><rect x="88" y="250" width="42" height="200" rx="5"/>
+    <rect x="128" y="294" width="54" height="156" rx="5"/><rect x="176" y="268" width="36" height="182" rx="5"/><rect x="208" y="312" width="58" height="138" rx="5"/>
+    <rect x="552" y="276" width="46" height="174" rx="5"/><rect x="592" y="246" width="40" height="204" rx="5"/><rect x="628" y="296" width="56" height="154" rx="5"/>
+    <rect x="680" y="262" width="44" height="188" rx="5"/><rect x="720" y="300" width="50" height="150" rx="5"/><rect x="764" y="274" width="36" height="176" rx="5"/>
+  </g>
+  <g fill="#ffd27d" opacity=".8">
+    <rect x="14" y="292" width="8" height="10" rx="2"/><rect x="32" y="322" width="8" height="10" rx="2"/><rect x="64" y="326" width="8" height="10" rx="2"/>
+    <rect x="102" y="274" width="8" height="10" rx="2"/><rect x="108" y="320" width="8" height="10" rx="2"/><rect x="146" y="316" width="8" height="10" rx="2"/>
+    <rect x="566" y="300" width="8" height="10" rx="2"/><rect x="604" y="272" width="8" height="10" rx="2"/><rect x="612" y="320" width="8" height="10" rx="2"/>
+    <rect x="648" y="320" width="8" height="10" rx="2"/><rect x="696" y="288" width="8" height="10" rx="2"/><rect x="734" y="326" width="8" height="10" rx="2"/>
+  </g>
+  <g fill="#ff9ad5" opacity=".65">
+    <rect x="24" y="350" width="8" height="10" rx="2"/><rect x="84" y="356" width="8" height="10" rx="2"/><rect x="160" y="352" width="8" height="10" rx="2"/>
+    <rect x="604" y="356" width="8" height="10" rx="2"/><rect x="660" y="354" width="8" height="10" rx="2"/><rect x="746" y="356" width="8" height="10" rx="2"/>
+  </g>
+  <!-- water strip -->
+  <rect x="0" y="362" width="800" height="30" fill="url(#sea)"/>
+  <g fill="#ffe6a6" opacity=".35">
+    <ellipse cx="646" cy="374" rx="66" ry="3"/><ellipse cx="630" cy="384" rx="46" ry="3"/>
+  </g>
+  <!-- rooftop terrace -->
+  <rect x="0" y="386" width="800" height="64" fill="#191640"/>
+  <rect x="0" y="384" width="800" height="8" rx="4" fill="#3a327a"/>
+  <!-- railing -->
+  <g stroke="#3b347f" stroke-width="5" stroke-linecap="round">
+    <path d="M24 384v-52M96 384v-52M168 384v-52M240 384v-52M312 384v-52M384 384v-52M456 384v-52M528 384v-52M600 384v-52M672 384v-52M744 384v-52"/>
+    <path d="M12 336h776"/>
+  </g>
+  <!-- string lights -->
+  <path d="M0 300c120 48 250 54 400 26s280-34 400 12" fill="none" stroke="#ffe6a6" stroke-opacity=".5" stroke-width="2.5"/>
+  <g>
+    <circle cx="104" cy="332" r="10" fill="#ffd27d"/><circle cx="104" cy="332" r="22" fill="#ffd27d" opacity=".22"/>
+    <circle cx="220" cy="346" r="10" fill="#ff9ad5"/><circle cx="220" cy="346" r="22" fill="#ff9ad5" opacity=".22"/>
+    <circle cx="340" cy="342" r="10" fill="#57e0c6"/><circle cx="340" cy="342" r="22" fill="#57e0c6" opacity=".22"/>
+    <circle cx="462" cy="328" r="10" fill="#ffd27d"/><circle cx="462" cy="328" r="22" fill="#ffd27d" opacity=".22"/>
+    <circle cx="586" cy="320" r="10" fill="#b79bff"/><circle cx="586" cy="320" r="22" fill="#b79bff" opacity=".22"/>
+    <circle cx="702" cy="324" r="10" fill="#ff9ad5"/><circle cx="702" cy="324" r="22" fill="#ff9ad5" opacity=".22"/>
+  </g>
+  <!-- floor cushions -->
+  <g>
+    <path d="M92 438c-6-42 24-66 78-66s84 24 78 66z" fill="url(#cushion)"/>
+    <path d="M112 430c0-24 22-40 58-40s58 16 58 40z" fill="#ffffff" opacity=".14"/>
+    <path d="M262 444c-4-34 20-54 64-54s68 20 64 54z" fill="url(#cushion2)"/>
+    <path d="M282 438c0-20 18-32 44-32s44 12 44 32z" fill="#ffffff" opacity=".16"/>
+    <circle cx="120" cy="444" r="20" fill="#7763d8"/><circle cx="222" cy="444" r="20" fill="#ffd27d"/>
+    <circle cx="292" cy="444" r="20" fill="#57e0c6"/><circle cx="388" cy="444" r="20" fill="#8a6cf0"/>
+  </g>
+  <!-- low table with tea -->
+  <g transform="translate(500 356)">
+    <ellipse cx="104" cy="86" rx="120" ry="16" fill="#0d0b28" opacity=".6"/>
+    <rect x="4" y="44" width="200" height="16" rx="8" fill="#6a4fb8"/>
+    <rect x="20" y="58" width="12" height="28" rx="5" fill="#3d2f86"/>
+    <rect x="176" y="58" width="12" height="28" rx="5" fill="#3d2f86"/>
+    <rect x="62" y="14" width="60" height="34" rx="12" fill="url(#tea)"/>
+    <path d="M122 22c16 0 16 18 0 18" fill="none" stroke="#ffb86b" stroke-width="6"/>
+    <ellipse cx="92" cy="16" rx="26" ry="7" fill="#ffe6a6"/>
+    <g fill="none" stroke="#fff" stroke-opacity=".7" stroke-width="3.5" stroke-linecap="round">
+      <path d="M80 6c-6-6 6-10 0-18"/><path d="M98 4c-6-6 6-10 0-18"/>
+    </g>
+    <!-- book -->
+    <rect x="132" y="28" width="48" height="24" rx="4" fill="#8a6cf0" transform="rotate(-6 156 40)"/>
+    <rect x="136" y="32" width="44" height="6" rx="3" fill="#ffd27d" transform="rotate(-6 156 40)"/>
+  </g>
+  <!-- plant right -->
+  <g transform="translate(716 372)">
+    <path d="M24 20c-10-26-4-44 8-58 6 18 4 38-2 58z" fill="#3ddba8"/>
+    <path d="M30 20c10-20 26-28 44-26-10 14-24 24-40 30z" fill="#57e0c6"/>
+    <path d="M26 20c-14-14-32-16-46-10 10 10 26 16 42 18z" fill="#2bb890"/>
+    <path d="M10 20h46l-6 38H16z" fill="#b79bff"/>
+    <rect x="6" y="18" width="54" height="10" rx="5" fill="#c9b6ff"/>
+  </g>
+  <!-- hanging lantern -->
+  <g transform="translate(414 44)">
+    <path d="M16 0v44" stroke="#ffe6a6" stroke-opacity=".55" stroke-width="2.5"/>
+    <rect x="4" y="44" width="24" height="34" rx="10" fill="#ffd27d"/>
+    <rect x="8" y="52" width="16" height="16" rx="6" fill="#fff3c4"/>
+    <circle cx="16" cy="62" r="34" fill="#ffd27d" opacity=".18"/>
+  </g>
+</svg>

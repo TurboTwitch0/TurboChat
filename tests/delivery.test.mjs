@@ -87,6 +87,70 @@ async function checkDeliveryCleanup(request) {
   assert.equal((await request("/api/account/delete", { password: account.password, confirmation: "DELETE" }, cookie)).status, 200, "Delivery companion records must not retain private content or block authorized cleanup");
 }
 
+async function checkMessageEditContract(request) {
+  const owner = { guestId: "edit-owner", guestName: "Edit owner" }, stranger = { guestId: "edit-stranger", guestName: "Edit stranger" };
+  const created = await request("/api/messages", { ...owner, channel: "global", text: "First wording", clientMessageId: "edit-first" });
+  assert.equal(created.status, 201);
+  const message = (await created.json()).message;
+  assert.equal(message.owned, true, "the sender may edit their own message");
+  assert.equal(message.authorKey, undefined, "ownership keys stay private");
+  const foreign = (await (await request("/api/messages?channel=global&guestId=edit-stranger")).json()).messages.find(item => item.id === message.id);
+  assert.equal(foreign.owned, false); assert.equal(foreign.authorKey, undefined);
+  assert.equal((await request("/api/messages/edit", { ...stranger, channel: "global", messageId: message.id, text: "Hijacked" })).status, 403);
+  assert.equal((await request("/api/messages/delete", { ...stranger, channel: "global", messageId: message.id })).status, 403);
+  assert.equal((await request("/api/messages/edit", { channel: "global", messageId: message.id, text: "No identity" })).status, 400);
+  assert.equal((await request("/api/messages/edit", { ...owner, channel: "global", messageId: message.id, text: "Stale sign-in" }, "orbit_session=invalid")).status, 401);
+  assert.equal((await request("/api/messages/edit", { ...owner, channel: "global", messageId: "missing-message", text: "Ghost" })).status, 404);
+  assert.equal((await request("/api/messages/delete", { ...owner, channel: "global", messageId: "missing-message" })).status, 404);
+  assert.equal((await request("/api/messages/edit", { ...owner, channel: "global", messageId: message.id, text: "   " })).status, 400);
+  assert.equal((await request("/api/messages/edit", { ...owner, channel: "global", messageId: message.id, text: "x".repeat(701) })).status, 400);
+  const beforeEvents = (await (await request("/api/updates?after=0&guestId=edit-stranger")).json()).nextSeq;
+  const edited = await request("/api/messages/edit", { ...owner, channel: "global", messageId: message.id, text: "Second wording" });
+  assert.equal(edited.status, 200);
+  const editedMessage = (await edited.json()).message;
+  assert.equal(editedMessage.text, "Second wording"); assert.ok(editedMessage.editedAt); assert.equal(editedMessage.owned, true); assert.equal(editedMessage.authorKey, undefined);
+  const updates = await (await request(`/api/updates?after=${beforeEvents}&guestId=edit-stranger`)).json();
+  const editEvent = updates.events.find(event => event.type === "message-edit" && event.messageId === message.id);
+  assert.ok(editEvent, "an edit reaches other people through polling"); assert.equal(editEvent.text, "Second wording"); assert.equal(editEvent.channel, "global");
+  const leaked = JSON.stringify(updates.events);
+  assert.equal(leaked.includes("authorKey"), false, "polling events must not leak ownership keys");
+  assert.equal(leaked.includes("originalText"), false, "polling events must not leak original wording metadata");
+  const history = (await (await request("/api/messages?channel=global&guestId=edit-stranger")).json()).messages;
+  assert.equal(history.find(item => item.id === message.id).text, "Second wording");
+  assert.equal(history.find(item => item.id === message.id).owned, false);
+  const replay = await request("/api/messages", { ...owner, channel: "global", text: "First wording", clientMessageId: "edit-first" });
+  assert.equal(replay.status, 200); assert.equal((await replay.json()).message.text, "Second wording");
+  assert.equal((await request("/api/messages", { ...owner, channel: "global", text: "Second wording", clientMessageId: "edit-first" })).status, 409, "replay identity still compares against the original wording");
+  assert.equal((await request("/api/reactions", { guestId: "edit-stranger", channel: "global", messageId: message.id, emoji: "💜" })).status, 200);
+  assert.equal((await request("/api/messages/delete", { ...owner, channel: "global", messageId: message.id })).status, 200);
+  assert.equal((await request("/api/messages/delete", { ...owner, channel: "global", messageId: message.id })).status, 404);
+  const afterDelete = (await (await request("/api/messages?channel=global&guestId=edit-stranger")).json()).messages;
+  assert.equal(afterDelete.some(item => item.id === message.id), false, "a deleted message leaves the history");
+  assert.equal((await request("/api/reactions", { guestId: "edit-stranger", channel: "global", messageId: message.id, emoji: "💜" })).status, 404);
+  assert.equal((await request("/api/messages", { ...owner, channel: "global", text: "Replies to a deleted message", replyTo: message.id })).status, 400);
+  assert.equal((await request("/api/messages", { ...owner, channel: "global", text: "First wording", clientMessageId: "edit-first" })).status, 409, "a retried send cannot restore a deleted message");
+  const afterEvents = (await (await request("/api/updates?after=0&guestId=edit-stranger")).json()).events;
+  assert.ok(afterEvents.some(event => event.type === "message-delete" && event.messageId === message.id));
+  const privateRoom = (await (await request("/api/parties", { ...owner, name: "Private edits" })).json()).room;
+  assert.equal((await request("/api/messages/edit", { ...owner, channel: privateRoom.id, messageId: message.id, text: "Outside" })).status, 404);
+  assert.equal((await request("/api/messages/edit", { ...stranger, channel: privateRoom.id, messageId: message.id, text: "Outside" })).status, 403);
+  const account = { name: "Edit account", email: "edit-account@delivery-test.invalid", password: "isolated-edit-password", guestId: "edit-account-guest" };
+  const registered = await request("/api/register", account), cookie = cookieOf(registered);
+  assert.equal(registered.status, 201);
+  const mine = (await (await request("/api/messages", { channel: "global", text: "Registered wording" }, cookie)).json()).message;
+  assert.equal(mine.owned, true); assert.equal(mine.authorKey, undefined);
+  const otherAccount = { name: "Edit other", email: "edit-other@delivery-test.invalid", password: "isolated-edit-password", guestId: "edit-other-guest" };
+  const otherCookie = cookieOf(await request("/api/register", otherAccount));
+  assert.equal((await request("/api/messages/edit", { channel: "global", messageId: mine.id, text: "Changed by someone else" }, otherCookie)).status, 403);
+  assert.equal((await request("/api/messages/delete", { channel: "global", messageId: mine.id }, otherCookie)).status, 403);
+  const registeredEdit = await request("/api/messages/edit", { channel: "global", messageId: mine.id, text: "Registered edit" }, cookie);
+  assert.equal(registeredEdit.status, 200);
+  const registeredBody = (await registeredEdit.json()).message;
+  assert.equal(registeredBody.text, "Registered edit"); assert.equal(registeredBody.owned, true);
+  assert.equal((await request("/api/messages/delete", { channel: "global", messageId: mine.id }, cookie)).status, 200);
+  return { message };
+}
+
 async function checkRejectedSessions(request) {
   const account = name => ({ name, email: `${name.toLowerCase()}@delivery-test.invalid`, password: "isolated-delivery-password", guestId: `${name}-guest` });
   const a = await request("/api/register", account("SenderA")), b = await request("/api/register", account("SenderB"));
@@ -229,6 +293,17 @@ test("missing and pruned event cursors remain sequence-based and replay adds no 
   assert.equal(history.length, 250); assert.equal(history.at(-1).text, body.text);
 });
 
+test("hosted editing and deleting stay owner-only, update history and replay safely", async () => {
+  const { request, records } = hostedFixture();
+  await checkMessageEditContract(request);
+  const survivor = (await (await request("/api/messages", { guestId: "edit-owner", channel: "music", text: "Kept wording" })).json()).message;
+  const state = JSON.parse(records.get("state"));
+  assert.equal(survivor.authorKey, undefined, "responses hide the ownership key");
+  assert.equal(state.messages.music.find(message => message.id === survivor.id).authorKey, "guest-edit-owner", "stored messages keep the private ownership key");
+  assert.equal(state.messages.global.some(message => message.authorKey !== undefined), false, "deleted messages leave the shared cache");
+  assert.ok(state.events.some(event => event.type === "message-edit") && state.events.some(event => event.type === "message-delete"));
+});
+
 test("local deliveries replay after restart and reject revoked-session guest downgrade", async () => {
   const dataDir = await mkdtemp(path.join(tmpdir(), "turbochat-delivery-"));
   const listener = createServer(); listener.listen(0, "127.0.0.1"); await once(listener, "listening");
@@ -241,9 +316,14 @@ test("local deliveries replay after restart and reject revoked-session guest dow
   const stop = async () => { const exited = once(child, "exit"); child.kill(); await exited; child = null; };
   const request = (url, body, cookie = "") => fetch(`http://127.0.0.1:${port}${url}`, { method: body ? "POST" : "GET", headers: { "Content-Type": "application/json", cookie }, ...(body ? { body: JSON.stringify(body) } : {}) });
   try {
-    await start(); const { body, message } = await checkDeliveryContract(request); await checkRejectedSessions(request); await checkDeliveryCleanup(request);
+    await start(); const { body, message } = await checkDeliveryContract(request); await checkRejectedSessions(request); await checkDeliveryCleanup(request); await checkMessageEditContract(request);
+    const kept = (await (await request("/api/messages", { guestId: "edit-owner", channel: "music", text: "Before restart" })).json()).message;
+    assert.equal((await request("/api/messages/edit", { guestId: "edit-owner", channel: "music", messageId: kept.id, text: "Edited before restart" })).status, 200);
     await stop(); await start();
     const replay = await request("/api/messages", body); assert.equal(replay.status, 200); assert.equal((await replay.json()).message.id, message.id);
+    const keptHistory = (await (await request("/api/messages?channel=music&guestId=edit-owner")).json()).messages.find(item => item.id === kept.id);
+    assert.equal(keptHistory.text, "Edited before restart"); assert.ok(keptHistory.editedAt); assert.equal(keptHistory.owned, true); assert.equal(keptHistory.authorKey, undefined);
+    assert.equal((await request("/api/messages", { guestId: "edit-owner", channel: "global", text: "First wording", clientMessageId: "edit-first" })).status, 409, "deletion tombstones survive a restart");
   } finally {
     if (child) await stop();
     assert.ok(dataDir.startsWith(path.join(tmpdir(), "turbochat-delivery-")));

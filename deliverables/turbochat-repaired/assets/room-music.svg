@@ -1,0 +1,113 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 800 450" role="img" aria-label="A neon music lounge with a record player, headphones and floating notes">
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#1a0a3d"/>
+      <stop offset=".5" stop-color="#5a1785"/>
+      <stop offset="1" stop-color="#d43a8f"/>
+    </linearGradient>
+    <linearGradient id="sunset" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#ffb86b"/>
+      <stop offset=".5" stop-color="#ff6fae"/>
+      <stop offset="1" stop-color="#8a4dff"/>
+    </linearGradient>
+    <linearGradient id="deck" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#3c2a72"/>
+      <stop offset="1" stop-color="#1e1447"/>
+    </linearGradient>
+    <radialGradient id="warm" cx="50%" cy="60%" r="60%">
+      <stop offset="0" stop-color="#ffd27d" stop-opacity=".85"/>
+      <stop offset="1" stop-color="#ffd27d" stop-opacity="0"/>
+    </radialGradient>
+    <linearGradient id="label" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#57e0c6"/>
+      <stop offset="1" stop-color="#ff8ad1"/>
+    </linearGradient>
+  </defs>
+  <rect width="800" height="450" fill="url(#bg)"/>
+  <circle cx="250" cy="250" r="290" fill="url(#warm)" opacity=".55"/>
+  <!-- arched window -->
+  <g>
+    <path d="M96 340V188a126 126 0 0 1 252 0v152z" fill="url(#sunset)"/>
+    <circle cx="222" cy="212" r="46" fill="#fff0b8" opacity=".9"/>
+    <path d="M96 300h252v40H96z" fill="#2a1350" opacity=".55"/>
+    <path d="M96 280c34-18 64-18 98 0s66 18 100 0 40-14 54-10v22c-20-4-36 0-64 12s-66 16-100 0-58-14-88-2z" fill="#2a1350" opacity=".4"/>
+    <path d="M96 340V188a126 126 0 0 1 252 0v152" fill="none" stroke="#fff" stroke-opacity=".55" stroke-width="10"/>
+    <path d="M222 62v278M96 220h252" stroke="#fff" stroke-opacity=".38" stroke-width="7"/>
+  </g>
+  <!-- string lights -->
+  <path d="M0 46c140 60 260 60 400 30s260-30 400 10" fill="none" stroke="#ffd27d" stroke-opacity=".5" stroke-width="2.5"/>
+  <g>
+    <circle cx="86" cy="62" r="9" fill="#57e0c6"/><circle cx="86" cy="62" r="18" fill="#57e0c6" opacity=".22"/>
+    <circle cx="196" cy="82" r="9" fill="#ff7f9f"/><circle cx="196" cy="82" r="18" fill="#ff7f9f" opacity=".22"/>
+    <circle cx="318" cy="86" r="9" fill="#ffd27d"/><circle cx="318" cy="86" r="18" fill="#ffd27d" opacity=".22"/>
+    <circle cx="446" cy="72" r="9" fill="#b79bff"/><circle cx="446" cy="72" r="18" fill="#b79bff" opacity=".22"/>
+    <circle cx="574" cy="60" r="9" fill="#57e0c6"/><circle cx="574" cy="60" r="18" fill="#57e0c6" opacity=".22"/>
+    <circle cx="702" cy="62" r="9" fill="#ff7f9f"/><circle cx="702" cy="62" r="18" fill="#ff7f9f" opacity=".22"/>
+  </g>
+  <!-- shelf with plant and speaker -->
+  <g>
+    <rect x="380" y="226" width="330" height="14" rx="7" fill="#2b1a5c"/>
+    <rect x="404" y="168" width="70" height="58" rx="12" fill="#1f1247"/>
+    <circle cx="424" cy="204" r="12" fill="#ff8ad1"/><circle cx="424" cy="204" r="5" fill="#1f1247"/>
+    <circle cx="456" cy="204" r="12" fill="#57e0c6"/><circle cx="456" cy="204" r="5" fill="#1f1247"/>
+    <rect x="440" y="176" width="4" height="12" rx="2" fill="#ffd27d"/><rect x="446" y="168" width="4" height="20" rx="2" fill="#ff8ad1"/>
+    <!-- potted plant -->
+    <path d="M520 212c-8-28-2-48 12-62 4 18 2 38-4 62z" fill="#3ddba8"/>
+    <path d="M536 212c10-24 28-34 48-34-8 16-24 28-42 38z" fill="#57e0c6"/>
+    <path d="M532 212c-16-18-36-22-54-16 12 12 30 20 48 22z" fill="#2bb890"/>
+    <rect x="512" y="210" width="44" height="16" rx="6" fill="#ff9f5a"/>
+    <rect x="520" y="202" width="28" height="10" rx="4" fill="#ffb86b"/>
+  </g>
+  <!-- floating headphones -->
+  <g transform="translate(590 104) rotate(12)">
+    <path d="M12 66V44a40 40 0 0 1 80 0v22" fill="none" stroke="#ffd27d" stroke-width="10" stroke-linecap="round"/>
+    <rect x="0" y="56" width="26" height="46" rx="12" fill="#57e0c6"/>
+    <rect x="78" y="56" width="26" height="46" rx="12" fill="#ff7f9f"/>
+    <rect x="8" y="66" width="8" height="26" rx="4" fill="#fff" opacity=".45"/>
+  </g>
+  <!-- record deck -->
+  <g transform="translate(378 268)">
+    <ellipse cx="150" cy="170" rx="200" ry="30" fill="#12082e" opacity=".65"/>
+    <rect x="0" y="18" width="320" height="142" rx="26" fill="url(#deck)"/>
+    <rect x="10" y="26" width="292" height="16" rx="8" fill="#fff" opacity=".08"/>
+    <!-- platter -->
+    <circle cx="132" cy="90" r="66" fill="#0f0a22"/>
+    <circle cx="132" cy="90" r="58" fill="none" stroke="#6a4fc4" stroke-width="2" opacity=".65"/>
+    <circle cx="132" cy="90" r="49" fill="none" stroke="#6a4fc4" stroke-width="2" opacity=".5"/>
+    <circle cx="132" cy="90" r="40" fill="none" stroke="#6a4fc4" stroke-width="2" opacity=".4"/>
+    <circle cx="132" cy="90" r="24" fill="url(#label)"/>
+    <circle cx="132" cy="90" r="5" fill="#1a0a3d"/>
+    <path d="M132 90l26-14" stroke="#1a0a3d" stroke-width="4" stroke-linecap="round" opacity=".55"/>
+    <!-- tonearm -->
+    <circle cx="272" cy="54" r="14" fill="#57e0c6"/><circle cx="272" cy="54" r="6" fill="#1a0a3d"/>
+    <path d="M272 54l-46 68" stroke="#e9dcff" stroke-width="6" stroke-linecap="round"/>
+    <rect x="212" y="116" width="24" height="14" rx="5" fill="#ff7f9f" transform="rotate(-30 224 123)"/>
+    <!-- knobs -->
+    <circle cx="276" cy="122" r="9" fill="#ffd27d"/><circle cx="250" cy="122" r="7" fill="#b79bff"/>
+  </g>
+  <!-- sound bars -->
+  <g>
+    <rect x="60" y="388" width="12" height="30" rx="6" fill="#57e0c6"/>
+    <rect x="82" y="374" width="12" height="44" rx="6" fill="#ff7f9f"/>
+    <rect x="104" y="356" width="12" height="62" rx="6" fill="#ffd27d"/>
+    <rect x="126" y="368" width="12" height="50" rx="6" fill="#b79bff"/>
+    <rect x="148" y="384" width="12" height="34" rx="6" fill="#57e0c6"/>
+    <rect x="170" y="372" width="12" height="46" rx="6" fill="#ff7f9f"/>
+    <rect x="192" y="390" width="12" height="28" rx="6" fill="#ffd27d"/>
+  </g>
+  <!-- floating music notes -->
+  <g fill="#ffe6f4">
+    <g transform="translate(506 134) rotate(-10)">
+      <ellipse cx="12" cy="30" rx="11" ry="8" transform="rotate(-20 12 30)"/><rect x="20" y="0" width="4" height="30"/><path d="M24 0c10 4 16 10 16 20-4-8-10-10-16-10z"/>
+    </g>
+    <g transform="translate(700 214) rotate(12)" fill="#ffd27d">
+      <ellipse cx="10" cy="26" rx="9" ry="7" transform="rotate(-20 10 26)"/><rect x="17" y="0" width="4" height="26"/><path d="M21 0c8 3 13 9 13 17-4-7-9-9-13-9z"/>
+    </g>
+    <g transform="translate(330 128) rotate(8)" fill="#57e0c6">
+      <ellipse cx="10" cy="28" rx="9" ry="7" transform="rotate(-20 10 28)"/><rect x="17" y="2" width="4" height="26"/><path d="M21 2c8 3 13 9 13 17-4-7-9-9-13-9z"/>
+    </g>
+  </g>
+  <g fill="#fff" opacity=".85">
+    <circle cx="360" cy="52" r="2"/><circle cx="486" cy="34" r="1.6"/><circle cx="756" cy="160" r="2"/><circle cx="46" cy="180" r="1.8"/><circle cx="676" cy="330" r="2"/>
+  </g>
+</svg>
