@@ -1,4 +1,12 @@
-# TurboChat profile repair — final handoff
+# TurboChat handoff
+
+Use the [repository root](../) for development. The [latest verification notes](latest/CHECKS.md) cover the illustrated interface, navigation and reliability update.
+
+[Source ZIP](latest/TurboChat-source.zip) · [Patch for 25ed7f4](latest/TurboChat-25ed7f4.patch) · [Checksums](latest/SHA256SUMS.txt) · [Desktop](latest/TurboChat-desktop.png) · [Phone](latest/TurboChat-phone.png) · [Gallery](latest/TurboChat-screens.html)
+
+## Archived profile repair
+
+The following notes preserve the earlier Freebuff handoff. Its workspace paths, extracted copy, screenshots and test counts refer to that earlier version.
 
 ## Repaired project for future development
 
