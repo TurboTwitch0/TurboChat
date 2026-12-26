@@ -51,11 +51,11 @@ function memoryStore() {
 function hostedBackend() {
   const store = memoryStore();
   let handler = createApiHandler(() => store);
-  const request = async (url, body, cookie = "") => {
+  const request = async (url, body, cookie = "", headers = {}) => {
     const hasBody = body !== undefined && body !== null;
     return handler(new Request(`https://orbit.test${url}`, {
       method: hasBody ? "POST" : "GET",
-      headers: { "content-type": "application/json", cookie, "x-real-ip": "203.0.113.80" },
+      headers: { "content-type": "application/json", cookie, "x-real-ip": "203.0.113.80", ...headers },
       ...(hasBody ? { body: typeof body === "string" ? body : JSON.stringify(body) } : {})
     }));
   };
@@ -74,11 +74,11 @@ async function localBackend() {
     await Promise.race([once(child.stdout, "data"), once(child, "exit").then(([code]) => { throw new Error(`Server exited ${code}`); })]);
   };
   const stop = async () => { if (!child) return; const exited = once(child, "exit"); child.kill(); await exited; child = null; };
-  const request = async (url, body, cookie = "") => {
+  const request = async (url, body, cookie = "", headers = {}) => {
     const hasBody = body !== undefined && body !== null;
     return fetch(`http://127.0.0.1:${port}${url}`, {
       method: hasBody ? "POST" : "GET",
-      headers: { "content-type": "application/json", ...(cookie ? { cookie } : {}) },
+      headers: { "content-type": "application/json", ...(cookie ? { cookie } : {}), ...headers },
       ...(hasBody ? { body: typeof body === "string" ? body : JSON.stringify(body) } : {})
     });
   };
@@ -268,6 +268,10 @@ async function runProfileSuite(backend, { hosted }) {
   // Ordinary chat requests keep the 64 KB body limit.
   const bigChat = await send("/api/typing", { guestId: "profile-guest", channel: "global", typing: true, pad: "x".repeat(70000) }, owner);
   assert.equal(bigChat.status, 413, "ordinary endpoints still reject bodies over 64 KB");
+  const multiByte = await send("/api/typing", { channel: "global", typing: true, pad: "🌕".repeat(17000) }, owner);
+  assert.equal(multiByte.status, 413, "the 64 KB limit is in UTF-8 bytes, including multi-byte characters");
+  const bigProfile = await send("/api/profile", { bio: "This should not be saved", pad: "界".repeat(534000) }, owner);
+  assert.equal(bigProfile.status, 413, "profile saves also measure the encoded byte length");
 
   // Shared server used to check mutual-server privacy.
   const createdServer = await send("/api/servers", { name: "Profile Test Space", template: "friendships" }, owner);
@@ -779,4 +783,75 @@ test("hosted admin endpoints require auth and can grant or revoke trusted badges
   } finally {
     if (previousToken === undefined) delete process.env.TURBOCHAT_ADMIN_TOKEN; else process.env.TURBOCHAT_ADMIN_TOKEN = previousToken;
   }
+});
+
+for (const mode of ["hosted", "local"]) test(`${mode} moderation keeps evidence, notes, permissions and badge audit changes across restart`, async t => {
+  const previous = process.env.TURBOCHAT_ADMIN_TOKEN;
+  const token = randomUUID();
+  process.env.TURBOCHAT_ADMIN_TOKEN = token;
+  t.after(() => {
+    if (previous === undefined) delete process.env.TURBOCHAT_ADMIN_TOKEN;
+    else process.env.TURBOCHAT_ADMIN_TOKEN = previous;
+  });
+  const api = mode === "local" ? await localBackend() : hostedBackend();
+  if (api.start) { t.after(api.cleanup); await api.start(); }
+  const { request } = api;
+  const json = async (url, body, cookie, expected = 200, headers) => {
+    const res = await request("/api/" + url, body, cookie, headers);
+    const data = await res.json();
+    assert.equal(res.status, expected, url + " " + (data.error || ""));
+    return data;
+  };
+  const member = async name => {
+    const account = { name, email: name + "@example.invalid", password: "test-strong-password" };
+    const r = await request("/api/register", account);
+    assert.equal(r.status, 201);
+    const cookie = cookieOf(r);
+    const id = (await json("profile", null, cookie)).profile.id;
+    return { account, id, cookie };
+  };
+  const first = await json("bootstrap?channel=global");
+  assert.equal(first.registeredCount, 0);
+  assert.equal(first.features.transport, mode === "local" ? "sse" : "poll");
+  const admin = await member("Sasha"), person = await member("Robin");
+  assert.equal((await json("bootstrap?channel=global")).registeredCount, 2);
+  await json("admin/trusted-badge", { userId: admin.id, badge: "administrator" }, "", 200, { "x-admin-token": token });
+  const moderator = (path, body, status) => json("admin/" + path, body, admin.cookie, status);
+  await moderator("trusted-badge", { userId: person.id, badge: "verified" });
+  assert.deepEqual((await moderator("review?q=rob")).users.map(u => u.id), [person.id]);
+  await moderator("user-action", { userId: admin.id, action: " suspend " }, 403);
+  for (const until of ["invalid", "2020-01-01T00:00:00Z"]) {
+    await moderator("user-action", { userId: person.id, action: "suspend", until }, 400);
+  }
+  const { message } = await json("messages", { channel: "global", text: "The actual post" }, admin.cookie, 201);
+  const payload = { targetType: "message", targetId: message.id, category: "spam", details: "Please review this", evidence: "Spoofed" };
+  await json("reports", payload, "", 401);
+  await json("reports", { ...payload, channel: "party-other" }, person.cookie, 404);
+  await json("reports", { ...payload, targetId: "__proto__" }, person.cookie, 400);
+  const { report } = await json("reports", { ...payload, channel: "global" }, person.cookie, 201);
+  const decision = (action, notes, status) => moderator("reports/decision", { reportId: report.id, action, notes }, status);
+  const review = async () => (await moderator("reports")).reports[0];
+  assert.equal((await review()).evidence, "The actual post");
+  await decision("note", "    ", 400);
+  await decision("note", "Reviewing");
+  assert.equal((await review()).resolvedAt, "");
+  await decision("resolve", "Resolved");
+  const original = await review();
+  await decision("note", "Follow-up");
+  if (api.restart) await api.restart(); else api.recreate();
+  assert.equal((await json("me", null, admin.cookie)).user.isAdmin, true);
+  const saved = await review();
+  assert.equal(saved.status, "resolved");
+  assert.equal(saved.resolvedAt, original.resolvedAt);
+  assert.equal(saved.decision, "resolve");
+  assert.deepEqual(saved.notes.map(n => n.text), ["Reviewing", "Resolved", "Follow-up"]);
+  assert.equal(saved.reporterKey, undefined);
+  const audit = await moderator("audit");
+  assert.ok(audit.entries.some(e => e.action === "grant-trusted-badge" && e.targetId === person.id));
+  if (mode === "hosted") {
+    const { events } = await json("updates?after=0", null, admin.cookie);
+    assert.ok(events.some(e => e.type === "profile" && e.profileId === person.id));
+  }
+  const login = await json("login", admin.account);
+  assert.equal(login.user.isAdmin, true);
 });

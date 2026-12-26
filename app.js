@@ -1,10 +1,9 @@
 (() => {
   "use strict";
   const $ = s => document.querySelector(s), $$ = s => [...document.querySelectorAll(s)];
-  const localHosts = new Set(["localhost", "127.0.0.1", "::1"]);
-  const API_BASE = localHosts.has(location.hostname) && location.port !== "3001" ? `${location.protocol}//${location.hostname}:3001` : "";
-  const usePolling = !localHosts.has(location.hostname) && !location.port;
-  const appOrigin = API_BASE || location.origin;
+  // Use the origin that served the app, including custom Node and Vercel dev ports.
+  const appOrigin = location.origin;
+  let usePolling = !["localhost", "127.0.0.1", "::1", "[::1]"].includes(location.hostname);
   const storageKey = "orbit.chat.v3";
   const VOICE_SAMPLE_RATE = 24000;
   let damagedSaved = null;
@@ -52,28 +51,73 @@
   const legacyFollowing = savedFollowing(saved.followingRooms);
   const followingBooks = saved.followingBooks && typeof saved.followingBooks === "object" && !Array.isArray(saved.followingBooks) ? saved.followingBooks : {};
   const emptySocial = () => ({ signedIn: false, friendCode: "", friends: [], incomingRequests: [], outgoingRequests: [], blocked: [], conversations: [] });
-  const state = { guest, profile: null, active: savedVoiceRoom ? "global" : savedRoom || "global", view: ["discover", "chat", "people", "voice", "dms"].includes(saved.view) ? saved.view : "discover", loading: true, channelErrors: {}, rooms: [], parties: [], servers: [], serverTemplates: defaultServerTemplates, discoveryCategories: defaultDiscoveryCategories, messages: {}, music: null, members: [], registered: 1428, goal: 1500, followingRooms: [], connected: false, stream: null, peerId: crypto.randomUUID(), voiceRoom: "", joiningVoice: false, voiceMembers: [], muted: false, deafened: false, voiceError: "", voiceMobileOpen: false, social: emptySocial(), socialLoaded: false, socialError: "", dmListOpen: false };
+  const state = { guest, profile: null, active: savedVoiceRoom ? "global" : savedRoom || "global", view: ["discover", "chat", "people", "voice", "dms"].includes(saved.view) ? saved.view : "discover", loading: true, channelErrors: {}, rooms: [], parties: [], servers: [], serverTemplates: defaultServerTemplates, discoveryCategories: defaultDiscoveryCategories, messages: {}, music: null, members: [], registered: 0, followingRooms: [], connected: false, stream: null, peerId: crypto.randomUUID(), voiceRoom: "", joiningVoice: false, voiceMembers: [], muted: false, deafened: false, voiceError: "", voiceMobileOpen: false, social: emptySocial(), socialLoaded: false, socialError: "", dmListOpen: false };
   const loadingChannels = new Set();
   let showcaseIndex = 0;
-  // Hand-drawn scene art for the five public rooms. Other rooms keep their icon tile.
-  const roomArt = { global: "assets/room-world.svg", music: "assets/room-music.svg", travel: "assets/room-travel.svg", makers: "assets/room-makers.svg", lounge: "assets/room-lounge.svg" };
-  const artFor = id => Object.hasOwn(roomArt, id) ? roomArt[id] : "";
-  const showcaseNotes = {
-    global: ["START ANYWHERE", "A big world. One open conversation.", "#b5a0ff"],
-    music: ["FIND YOUR SOUNDTRACK", "Share a song. Listen a little closer.", "#d2b2ff"],
-    travel: ["A CHANGE OF SCENERY", "Places you’ve been. Places you dream of.", "#93e0cd"],
-    makers: ["THINGS IN PROGRESS", "Ideas, projects, and your next little win.", "#e2b58b"],
-    lounge: ["TAKE YOUR TIME", "Slow down. There’s room for you here.", "#a4b5ff"]
+  // Keep room symbols consistent in navigation, the header, and Explore.
+  const symbols = {
+    global: '<circle cx="12" cy="12" r="9"/><ellipse cx="12" cy="12" rx="4.4" ry="9"/><path d="M3 12h18M5.5 6.1c4.3 2 8.7 2 13 0m-13 11.8c4.3-2 8.7-2 13 0"/>',
+    music: '<path d="M9 17V6l11-2v11M9 10l11-2"/><ellipse cx="6" cy="17.8" rx="3" ry="2.4"/><ellipse cx="17" cy="15.8" rx="3" ry="2.4"/>',
+    travel: '<path d="m21 3-5 18-5.6-7.4L3 10l18-7ZM10.4 13.6 21 3"/>',
+    makers: '<path d="m13.4 6.6 4 4M4 20l4.6-1.2L21 6.4a1.9 1.9 0 0 0 0-2.6l-.8-.8a1.9 1.9 0 0 0-2.6 0L5.2 15.4 4 20ZM5 3v5M2.5 5.5h5M18 15v6M15 18h6"/>',
+    lounge: '<path d="M20.8 14.2A9.1 9.1 0 0 1 9.8 3.3 9 9 0 1 0 20.8 14.2ZM17 3v6M14 6h6"/>',
+    discover: '<circle cx="12" cy="12" r="9"/><path d="m16.1 7.9-2.4 5.8-5.8 2.4 2.4-5.8z"/>',
+    dms: '<path d="M21 11.5a9 8.5 0 0 1-9 8.5 10 10 0 0 1-4-.9L3 21l1.4-4.9A8.2 8.2 0 0 1 3 11.5a9 8.5 0 0 1 18 0ZM8 10h8m-8 4h5"/>',
+    people: '<circle cx="9" cy="8" r="3.5"/><path d="M2.8 19a6.2 6.2 0 0 1 12.4 0M16 5a3.5 3.5 0 0 1 0 6.4M17 13.5c2.5.7 4 2.7 4 5.5"/>',
+    voice: '<path d="M3 10v4m4.5-8v12M12 3v18m4.5-15v12M21 10v4"/>',
+    smile: '<circle cx="12" cy="12" r="9"/><path d="M8 14a4.5 4.5 0 0 0 8 0M9 9.3v.3m6-.3v.3"/>',
+    reply: '<path d="M10 5 3 11l7 6v-4c5-.2 8.6 1.7 11 6 0-8.2-4.4-10.8-11-11z"/>',
+    copy: '<rect x="8" y="8" width="12.5" height="13" rx="2.5"/><path d="M15 5V4a1.5 1.5 0 0 0-1.5-1.5h-9a2 2 0 0 0-2 2v9A1.5 1.5 0 0 0 4 15h1"/>',
+    edit: '<path d="m4 15-1 6 6-1L20 9a3.5 3.5 0 1 0-5-5L4 15Zm9-9 5 5"/>',
+    trash: '<path d="M3 6h18M9 6V3h6v3M6 6l1 14h10l1-14M10 10v6m4-6v6"/>',
+    report: '<path d="M5 21V4c6-4 9 3 15 0v10c-6 3-9-4-15 0"/>',
+    arrow: '<path d="M4 12h16m-6-6 6 6-6 6"/>',
+    plus: '<path d="M12 5v14M5 12h14"/>',
+    star: '<path d="M11 3c.6 6 2.4 8.4 9 9-6.6.6-8.4 3-9 9-.6-6-2.4-8.4-9-9 6.6-.6 8.4-3 9-9ZM19 2v5m-2.5-2.5h5"/>'
   };
+  const symbol = (type, fallback = "") => Object.hasOwn(symbols, type)
+    ? `<svg class="tc-icon" viewBox="0 0 24 24" aria-hidden="true">${symbols[type]}</svg>` : esc(fallback);
+  const roomNotes = {
+    global: ["Your people.", "Your orbit.", "Meet new people, share music, and hang out in real time.", "Say hi to everyone"],
+    music: ["Now", "Playing", "Share your favorite tracks and listen together.", "Share your soundtrack"],
+    travel: ["Somewhere", "New", "Swap travel stories and plan your next escape.", "Travel and adventure"],
+    makers: ["The Makers", "Table", "Share a work in progress or get a second opinion.", "Projects and ideas"],
+    lounge: ["The Slow", "Lounge", "Take a breather and catch up at your own pace.", "Slow down and unwind"]
+  };
+  const artFor = id => Object.hasOwn(roomNotes, id) ? id : "";
+  function renderHomeRooms() {
+    $("#homeRooms").innerHTML = defaultRooms.map(({ id, name }) => `
+      <button type="button" class="home-room" data-channel="${id}" data-scene="${id}">
+        <span class="art-frame" aria-hidden="true"><span class="scene-art"></span></span>
+        <span class="home-symbol">${symbol(id)}</span>
+        <span class="room-name">${esc(name)}</span><span class="room-blurb" id="homeNote-${id}">${esc(roomNotes[id][3])}</span>
+        <span class="home-badges" id="homeBadges-${id}"></span>
+        <span class="room-arrow">${symbol("arrow")}</span>
+      </button>`).join("");
+  }
   function renderShowcase() {
     const current = defaultRooms[showcaseIndex];
-    const [kicker, description, accent] = showcaseNotes[current.id];
-    const art = artFor(current.id);
-    $("#showcaseCards").innerHTML = `<article class="stage-room-card is-current" style="--room-accent:${accent}" aria-label="Selected public room: ${esc(current.name)}"><div class="stage-room-media">${art ? `<img class="stage-room-art" src="${art}" alt="" decoding="async">` : ""}<span class="room-preview-symbol" aria-hidden="true">${esc(current.emoji)}</span></div><span class="stage-card-kicker">${esc(kicker)}</span><h3>${esc(current.name)}</h3><p>${esc(description)}</p><span class="stage-card-footer">Public room · Explore as a guest</span></article>`;
+    const [first, second, description] = roomNotes[current.id];
+    $("#roomShowcase").dataset.scene = current.id;
+    $("#showcaseCards").innerHTML = `
+      <article aria-label="Selected public room: ${esc(current.name)}">
+        <div class="stage-art" aria-hidden="true">${current.id === "global"
+          ? '<img src="assets/orbit-home.webp" alt="" fetchpriority="high" width="2061" height="763">'
+          : '<span class="scene-art"></span>'}</div>
+        <div class="orbit-copy">
+          <h1>${esc(first)}<br><em>${esc(second)}</em></h1>
+          <p>${esc(description)}</p>
+        </div>
+      </article>`;
     $("#showcaseOpen").dataset.channel = current.id;
-    $("#showcaseOpen").textContent = `Open ${current.name} ↗`;
+    $("#showcaseVoice").dataset.voiceRoom = current.id;
+    $("#showcaseVoice").setAttribute("aria-label", `Voice chat in ${current.name}`);
+    $("#showcaseOpen").textContent = `Open ${current.name}`;
     $("#showcaseSelection").textContent = `${String(showcaseIndex + 1).padStart(2, "0")} / ${String(defaultRooms.length).padStart(2, "0")} — ${current.name}`;
-    $$("#showcaseChoices [data-showcase-select]").forEach(button => { const index = Number(button.dataset.showcaseSelect), selected = index === showcaseIndex; button.textContent = defaultRooms[index].name; button.setAttribute("aria-pressed", String(selected)); button.classList.toggle("selected", selected); });
+    $$("#showcaseChoices [data-showcase-select]").forEach(button => {
+      const selected = Number(button.dataset.showcaseSelect) === showcaseIndex;
+      button.setAttribute("aria-pressed", String(selected));
+    });
   }
   function selectShowcase(index, focus = false) {
     if (!Number.isInteger(index)) return;
@@ -316,6 +360,8 @@
   state.mentions = unreadBook().mentions;
   state.memberPanelOpen = saved.memberPanelOpen !== false;
   state.voiceSelection = savedVoiceRoom;
+  let lastTextRoom = "global", lastDirectRoom = "";
+  let historyScope = crypto.randomUUID(), restoringNavigation = false;
   state.replySupport = false;
   state.deliverySupport = false;
   state.editSupport = false;
@@ -353,7 +399,11 @@
       const legacyOwner = draftIdentity || next;
       if (!Object.hasOwn(followingBooks, legacyOwner)) followingBooks[legacyOwner] = [...legacyFollowing];
     }
-    if (draftIdentity !== next) createdPartyInvites.clear();
+    if (draftIdentity !== next) {
+      createdPartyInvites.clear();
+      lastTextRoom = "global"; lastDirectRoom = "";
+      historyScope = crypto.randomUUID();
+    }
     if (draftIdentity && draftIdentity !== next) {
       draftBooks[draftIdentity] = { ...drafts };
       replyBooks[draftIdentity] = { ...replyDrafts };
@@ -388,7 +438,7 @@
   }
   function draftBadge(channel) {
     const hasDraft = draftsResolved && typeof drafts[channel] === "string" && !!drafts[channel].trim();
-    return hasDraft ? '<em class="draft-mark" title="Draft saved" aria-label="Draft saved">✎</em>' : "";
+    return hasDraft ? `<em class="draft-mark" title="Draft saved" aria-label="Draft saved">${symbol("edit")}</em>` : "";
   }
   const scrollBehavior = () => window.matchMedia?.("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth";
   function visibleMessages(channel, items = state.messages[channel] || []) {
@@ -397,16 +447,19 @@
     return items.filter(item => item.pending || item.failed || (!ids.has(item.id) && !(Date.parse(item.createdAt) < worldHistoryReset.through)));
   }
   function renderWorldHistory() {
-    $("#worldHistoryBar").classList.toggle("hidden", state.active !== "global" || state.view === "dms");
+    const hasHistory = (state.messages.global || []).some(item => !item.pending && !item.failed);
+    $("#worldHistoryBar").classList.toggle("hidden", state.active !== "global" || state.view === "dms" || (!worldHistoryReset && !hasHistory));
+    $("#worldHistoryBar").classList.toggle("history-hidden", !!worldHistoryReset);
     $("#worldHistoryStatus").textContent = worldHistoryReset ? `Earlier texts hidden in this ${state.storageAvailable === false ? "tab" : "browser"}. New messages appear here.` : "History view · Only in this browser";
     $("#worldHistoryToggle").textContent = worldHistoryReset ? "Restore history" : "Hide earlier texts";
-    $("#worldHistoryToggle").disabled = !worldHistoryReset && (state.loading || loadingChannels.has("global") || !(state.messages.global || []).some(item => !item.pending && !item.failed));
+    $("#worldHistoryToggle").disabled = !worldHistoryReset && (state.loading || loadingChannels.has("global") || !hasHistory);
+    $("#worldHistoryToggle").title = worldHistoryReset ? "Show earlier messages on this device" : "Hide earlier messages only on this device";
   }
-  function initializeWorldHistory(channel, items) {
+  function initializeWorldHistory(channel) {
     if (channel !== "global" || worldHistoryInitialized) return;
+    // Show actual room history on first visit. Only an explicit action sets
+    // a cutoff. Keep older saved cutoffs until their owner chooses Restore.
     worldHistoryInitialized = true;
-    const earlier = items.filter(item => !item.pending && !item.failed);
-    if (earlier.length) worldHistoryReset = { through: Math.max(0, ...earlier.map(item => Date.parse(item.createdAt) || 0)), ids: earlier.map(item => item.id), hiddenAt: new Date().toISOString() };
     save();
   }
   function hideWorldHistory() {
@@ -574,7 +627,7 @@
     const controller = typeof AbortController === "function" ? new AbortController() : null, method = (options.method || "GET").toUpperCase();
     const deadline = controller && setTimeout(() => controller.abort(), 15000);
     try {
-      const response = await fetch(`${API_BASE}${path}`, { ...options, credentials: "include", headers: { "Content-Type": "application/json", ...(options.headers || {}) }, signal: controller?.signal });
+      const response = await fetch(path, { ...options, credentials: "include", headers: { "Content-Type": "application/json", ...(options.headers || {}) }, signal: controller?.signal });
       let data;
       try { data = await response.json(); }
       catch (error) { if (controller?.signal.aborted) throw error; throw new Error(response.ok ? "Chat returned an unreadable response. Please try again." : `Chat is unavailable (${response.status}). Please try again.`); }
@@ -596,14 +649,37 @@
   function isConversationChannel(id) { return typeof id === "string" && (/^(?:dm|group)-/.test(id) || (state.social.conversations || []).some(conv => conv.id === id)); }
   function conversation(id) { return (state.social.conversations || []).find(conv => conv.id === id) || null; }
   function activeConversation() { return conversation(state.active); }
-  function viewingConversation(id) { return state.active === id && state.view === "dms"; }
-  function viewingChannel(id) { return state.active === id && (isConversationChannel(id) ? state.view === "dms" : state.view === "chat"); }
+  function dmListCoversChat() {
+    return state.view === "dms" && state.social.signedIn && state.dmListOpen && window.matchMedia?.("(max-width: 1100px)").matches;
+  }
+  function viewingConversation(id) { return state.active === id && state.view === "dms" && !dmListCoversChat(); }
+  function viewingChannel(id) { return state.active === id && (isConversationChannel(id) ? viewingConversation(id) : state.view === "chat"); }
   function conversationUnreadFor(conv) { return Math.max(Number(conv?.unread) || 0, Number(state.unread[conv?.id]) || 0); }
   function conversationUnreadTotal() { return (state.social.conversations || []).reduce((total, conv) => total + conversationUnreadFor(conv), 0); }
   function syncDMLayout() {
     const shell = $(".app-shell");
-    shell.classList.toggle("dm-mode", state.view === "dms");
-    shell.classList.toggle("dm-list-open", state.view === "dms" && state.dmListOpen === true);
+    const showInbox = state.view === "dms" && state.social.signedIn;
+    shell.classList.toggle("dm-mode", showInbox);
+    shell.classList.toggle("dm-list-open", showInbox && state.dmListOpen === true);
+    $("#dmListButton").setAttribute("aria-expanded", String(!!dmListCoversChat()));
+  }
+  function showDMList(open) {
+    state.dmListOpen = open;
+    syncDMLayout(); renderConversations();
+    if (!open && activeConversation()) markConversationRead(state.active);
+    recordNavigation();
+  }
+  function rememberRoom() {
+    if (activeConversation()) lastDirectRoom = state.active;
+    else if (!isConversationChannel(state.active)) lastTextRoom = state.active;
+  }
+  function resumeConversation() {
+    if (!state.profile || activeConversation() || dmListCoversChat()) return;
+    const next = conversation(lastDirectRoom) || state.social.conversations[0];
+    if (!next) return;
+    rememberRoom(); saveDraft(); clearTyping();
+    state.active = next.id; enterMessageRoom(next.id); restoreDraft(); save();
+    loadChannel(next.id).then(() => { if (viewingConversation(next.id)) markConversationRead(next.id); });
   }
   function serverContextForChannel(id) {
     for (const server of state.servers || []) { const channel = (server.channels || []).find(item => item.id === id); if (channel) return { server, channel }; }
@@ -649,6 +725,8 @@
   function canManageParty(item = room(state.active)) { return !!(state.cleanupSupport && state.profile && item.type === "party" && (item.owned === true || item.ownerId === state.profile.id)); }
   function setConnected(value, label) {
     state.connected = value; $("#connectionLabel").textContent = label || (value ? "Connected" : "Reconnecting…");
+    $(".member-pill").classList.toggle("offline", !value);
+    renderMyStatus();
     $("#connectionLabel").classList.toggle("offline", !value); updateComposer(); renderVoice();
     $("#connectionBanner").classList.toggle("hidden", value);
     $("#connectionBanner").classList.toggle("is-loading", state.loading);
@@ -661,16 +739,22 @@
     for (const key of ["channel", "serverInvite", "addChannel", "serverSettings", "editChannel", "moveChannel"]) if (data[key] !== undefined) return { key, value: data[key] };
     return null;
   }
+  function roomIndicators(id, labels = "") {
+    const badges = labels + draftBadge(id) + mentionBadge(id) + unreadBadge(id);
+    return badges ? `<small class="space-indicators">${badges}</small>` : "";
+  }
   function channelGlyph(channel) { return channel?.type === "voice" ? "◖" : channel?.type === "announcement" ? "📣" : channel?.private ? "🔒" : "#"; }
   function serverChannelRowMarkup(server, channel, isOwner) {
     const selected = state.active === channel.id, glyph = channelGlyph(channel);
+    const labels = (channel.type === "announcement" ? '<span class="channel-tag">NEWS</span>' : "") +
+      (channel.private ? '<span class="channel-tag private-tag">PRIVATE</span>' : "");
     const tools = isOwner ? `<div class="channel-tools"><button type="button" data-edit-channel="${esc(channel.id)}" aria-label="Edit ${esc(channel.name)}" title="Edit channel">✎</button><button type="button" data-move-channel="${esc(channel.id)}" data-move-dir="up" aria-label="Move ${esc(channel.name)} up" title="Move up">↑</button><button type="button" data-move-channel="${esc(channel.id)}" data-move-dir="down" aria-label="Move ${esc(channel.name)} down" title="Move down">↓</button></div>` : "";
-    return `<div class="server-channel-row ${selected ? "selected-row" : ""} ${channel.private ? "is-private" : ""} ${channel.readOnly ? "is-readonly" : ""}" data-server-channel="${esc(channel.id)}" data-channel-category="${esc(channel.categoryId || "")}" data-server-id="${esc(server.id)}" draggable="${isOwner ? "true" : "false"}">${isOwner ? `<span class="channel-drag" aria-hidden="true" title="Drag to move">⋮⋮</span>` : ""}<button type="button" class="space-row server-channel ${selected ? "selected" : ""}" data-channel="${esc(channel.id)}"${selected ? ' aria-current="true"' : ""}><span class="channel-type-icon" aria-hidden="true">${glyph}</span><b>${esc(channel.name)}</b>${channel.type === "announcement" ? `<span class="channel-tag">NEWS</span>` : ""}${channel.private ? `<span class="channel-tag private-tag">PRIVATE</span>` : ""}${draftBadge(channel.id)}${mentionBadge(channel.id)}${unreadBadge(channel.id)}</button>${tools}</div>`;
+    return `<div class="server-channel-row ${selected ? "selected-row" : ""} ${channel.private ? "is-private" : ""} ${channel.readOnly ? "is-readonly" : ""}" data-server-channel="${esc(channel.id)}" data-channel-category="${esc(channel.categoryId || "")}" data-server-id="${esc(server.id)}" draggable="${isOwner ? "true" : "false"}">${isOwner ? `<span class="channel-drag" aria-hidden="true" title="Drag to move">⋮⋮</span>` : ""}<button type="button" class="space-row server-channel ${selected ? "selected" : ""}" data-channel="${esc(channel.id)}"${selected ? ' aria-current="true"' : ""}><span class="channel-type-icon" aria-hidden="true">${glyph}</span><b title="${esc(channel.name)}">${esc(channel.name)}</b>${roomIndicators(channel.id, labels)}</button>${tools}</div>`;
   }
   function renderRoomList() {
     const rooms = allRooms();
     const previousFocus = sidebarFocus(document.activeElement);
-    const row = item => `<button class="space-row ${state.active === item.id ? "selected" : ""}" data-channel="${esc(item.id)}"${state.active === item.id ? ' aria-current="true"' : ""}><span style="--tile:${esc(item.color || "#6758ad")}">${esc(item.emoji || "✦")}</span><b>${esc(item.name)}</b>${draftBadge(item.id)}${mentionBadge(item.id)}${unreadBadge(item.id)}</button>`;
+    const row = item => `<button class="space-row ${state.active === item.id ? "selected" : ""}" data-scene="${artFor(item.id)}" data-channel="${esc(item.id)}"${state.view === "chat" && state.active === item.id ? ' aria-current="true"' : ""}><span style="--tile:${esc(item.color || "#6758ad")}">${artFor(item.id) ? symbol(item.id) : esc(item.emoji || "✦")}</span><b title="${esc(item.name)}">${esc(item.name)}</b>${roomIndicators(item.id)}</button>`;
     $("#spaceList").innerHTML = [...defaultRooms, ...state.rooms].map(row).join("");
     $("#partyList").innerHTML = state.parties.map(row).join("");
     $("#partySection").classList.toggle("hidden", !state.parties.length);
@@ -687,16 +771,25 @@
       const preview = server.welcome || server.description || "";
       const categoryMarkup = groups.map(group => `<div class="server-category" data-drop-category="${esc(group.id)}" data-drop-server="${esc(server.id)}">${hasCategories ? `<div class="server-category-label">${esc(group.name)}</div>` : ""}${group.channels.map(channel => serverChannelRowMarkup(server, channel, isOwner)).join("")}</div>`).join("");
       return `<section class="server-group" data-server-group="${esc(server.id)}"><div class="server-heading"><span class="server-heading-title"><i class="server-badge" style="--h:${hueFor(server.id || server.name)}">${esc(server.emoji || "✳")}</i><span><b>${esc(server.name)}</b>${preview ? `<small>${esc(preview)}</small>` : ""}</span></span><div class="server-heading-tools">${canInvite ? `<button type="button" data-server-invite="${esc(server.id)}" title="Invite to ${esc(server.name)}" aria-label="Invite to ${esc(server.name)}">↗</button>` : ""}${isOwner ? `<button type="button" data-add-channel="${esc(server.id)}" title="Add channel to ${esc(server.name)}" aria-label="Add channel to ${esc(server.name)}">＋</button><button type="button" data-server-settings="${esc(server.id)}" title="Settings for ${esc(server.name)}" aria-label="Server settings for ${esc(server.name)}">⚙</button>` : ""}</div></div>${categoryMarkup}</section>`;
-    }).join("") || `<div class="server-empty">Make a server to gather your people and add text or voice channels.</div>`;
+    }).join("") || `<button type="button" class="server-start" data-create-server>${symbol("plus")}Create a server</button><button type="button" class="server-start" data-browse-servers>${symbol("discover")}Discover servers</button>`;
     if (previousFocus) {
       const replacement = ["#spaceList", "#partyList", "#followingList", "#serverList"]
         .flatMap(id => [...($(id)?.querySelectorAll?.("button") || [])])
         .find(button => button.dataset[previousFocus.key] === previousFocus.value);
       replacement?.focus({ preventScroll: true });
     }
+    // Update the small badges in place. A live event must not replace the
+    // card someone is using with a keyboard or a screen reader.
+    for (const { id } of defaultRooms) {
+      const badges = $(`#homeBadges-${id}`);
+      const content = draftBadge(id) + mentionBadge(id) + unreadBadge(id);
+      if (badges && badges.innerHTML !== content) badges.innerHTML = content;
+    }
     renderVoiceRooms();
-    const unread = [...new Set(rooms.map(item => item.id))].reduce((total, id) => { const conv = conversation(id); return total + (conv ? conversationUnreadFor(conv) : (state.unread[id] || 0)); }, 0);
-    document.title = unread ? `(${unread > 99 ? "99+" : unread}) TurboChat` : "TurboChat — find your people";
+    const roomIds = new Set(rooms.filter(item => item.type !== "conversation").map(item => item.id));
+    const unread = [...roomIds].reduce((total, id) => total + (state.unread[id] || 0), 0);
+    const totalUnread = unread + conversationUnreadTotal();
+    document.title = totalUnread ? `(${totalUnread > 99 ? "99+" : totalUnread}) TurboChat` : "TurboChat — find your people";
     for (const [buttonId, badgeId] of [["#roomsButton", "#roomDirectoryBadge"], ["#phoneRooms", "#phoneRoomBadge"]]) {
       const badge = $(badgeId);
       badge.textContent = unread > 99 ? "99+" : unread ? String(unread) : "";
@@ -739,11 +832,7 @@
       if (render && state.view === "dms" && !quiet) toast("That conversation is no longer available.");
     }
     if (!render) return;
-    if (state.view === "dms" && state.profile && !activeConversation() && next.conversations.length) {
-      const picked = next.conversations[0];
-      saveDraft(); state.active = picked.id; enterMessageRoom(picked.id); restoreDraft(); save();
-      loadChannel(picked.id).then(() => { if (state.view === "dms" && state.active === picked.id) markConversationRead(picked.id); });
-    }
+    if (state.view === "dms" && !activeConversation()) resumeConversation();
     renderRoomList(); renderConversations(); renderDMNav(); updateComposer();
     if (state.view === "dms") { renderHeader(); renderMessages(); }
   }
@@ -783,8 +872,9 @@
     if (!body) return;
     const social = state.social || emptySocial();
     const active = document.activeElement, focusedId = active && typeof active.closest === "function" && active.closest("#dmSidebar") ? active.id : "";
+    syncDMLayout();
     if (!social.signedIn) {
-      body.innerHTML = `<div class="dm-guest"><span class="dm-guest-icon" aria-hidden="true">✉</span><h2>Private conversations</h2><p>Sign in to add friends, send direct messages, and keep private group chats across your devices.</p><button type="button" class="primary-action" data-open-auth>Sign in to messages</button><p class="dm-guest-note">Direct messages use accounts. Guests can still explore public rooms.</p></div>`;
+      body.innerHTML = "";
       return;
     }
     const conversations = social.conversations || [], requestsIn = social.incomingRequests || [], requestsOut = social.outgoingRequests || [], friends = social.friends || [], blocked = social.blocked || [];
@@ -804,13 +894,19 @@
       return `<div class="dm-friend">${avatarHtml(friend, { className: "avatar", profileId: friend.id, presence: `<i class="dm-presence ${presenceClass}" aria-hidden="true"></i>` })}<span class="dm-friend-copy"><b>${esc(friend.name)}</b><small>${esc(status)}${friend.about ? ` · ${esc(friend.about)}` : ""}</small><small class="dm-mutual">${mutualText}</small><span class="dm-friend-actions"><button type="button" class="dm-action primary" data-dm-friend="${esc(friend.id)}">Message</button><button type="button" class="dm-action" data-remove-friend="${esc(friend.id)}">Remove</button><button type="button" class="dm-action danger" data-block-user="${esc(friend.id)}">Block</button></span></span></div>`;
     }).join("");
     const blockedRows = blocked.map(person => `<div class="dm-request">${avatarHtml(person, { className: "avatar", profileId: person.id })}<span class="dm-request-copy"><b>${esc(person.name)}</b><small>Blocked</small></span><div class="dm-request-actions"><button type="button" class="dm-action" data-unblock-user="${esc(person.id)}">Unblock</button></div></div>`).join("");
+    const nextAction = friends.length
+      ? `<button type="button" id="dmNewGroup" class="secondary-action dm-new-group" data-new-group>${symbol("plus")}New group</button>`
+      : `<button type="button" class="secondary-action dm-new-group" data-find-people>${symbol("people")}Find people</button>`;
+    const emptyInbox = !conversations.length && !friends.length && !requestsIn.length && !requestsOut.length;
     body.innerHTML = `
-      <div class="dm-toolbar"><button type="button" id="dmNewGroup" class="secondary-action dm-new-group" data-new-group>＋ New group</button><button type="button" class="dm-refresh" data-refresh-social aria-label="Refresh conversations" title="Refresh">↻</button></div>
-      <section class="dm-section"><div class="section-title"><span>CONVERSATIONS</span><b>${conversations.length}</b></div><div class="dm-list">${conversationRows || `<p class="dm-empty">No conversations yet. Message a friend or start a group.</p>`}</div></section>
+      ${emptyInbox ? `<div class="dm-intro"><span class="art-frame" data-scene="community" aria-hidden="true"><span class="scene-art"></span></span>
+        <h2>Start a conversation</h2><p>Choose someone in People or share your friend code to get started.</p></div>` : ""}
+      <div class="dm-toolbar">${nextAction}<button type="button" class="dm-refresh" data-refresh-social aria-label="Refresh conversations" title="Refresh"><svg class="tc-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M20 8V3m0 5h-5M20 8A9 9 0 1 0 21 14"/></svg></button></div>
+      ${conversations.length ? `<section class="dm-section"><div class="section-title"><span>CONVERSATIONS</span><b>${conversations.length}</b></div><div class="dm-list">${conversationRows}</div></section>` : ""}
       ${requestsIn.length ? `<section class="dm-section"><div class="section-title"><span>FRIEND REQUESTS</span><b>${requestsIn.length}</b></div><div class="dm-list">${incomingRows}</div></section>` : ""}
       ${requestsOut.length ? `<section class="dm-section"><div class="section-title"><span>SENT REQUESTS</span><b>${requestsOut.length}</b></div><div class="dm-list">${outgoingRows}</div></section>` : ""}
-      <section class="dm-section dm-code-card"><div class="section-title"><span>ADD A FRIEND</span></div><form id="addFriendForm" class="dm-add-friend"><label for="addFriendQuery">Email or friend code</label><div class="dm-add-row"><input id="addFriendQuery" type="text" maxlength="120" autocomplete="off" spellcheck="false" placeholder="friend@example.com or TC-XXXXXXXX"><button type="submit" class="primary-action">Send</button></div><p id="addFriendStatus" class="dm-status" role="status"></p></form><div class="dm-code-row"><span>Your friend code</span><code id="dmFriendCode">${esc(social.friendCode || "—")}</code><button type="button" class="dm-action" data-copy-friend-code>Copy</button></div></section>
-      <section class="dm-section"><div class="section-title"><span>FRIENDS</span><b>${friends.length}</b></div><div class="dm-list">${friendRows || `<p class="dm-empty">No friends yet. Add someone with their email or friend code.</p>`}</div></section>
+      <section class="dm-section dm-code-card"><div class="section-title"><span>ADD A FRIEND</span></div><form id="addFriendForm" class="dm-add-friend"><label for="addFriendQuery">Email or friend code</label><div class="dm-add-row"><input id="addFriendQuery" type="text" maxlength="120" autocomplete="off" spellcheck="false" placeholder="TC-XXXXXXXX"><button type="submit" class="primary-action">Send</button></div><p id="addFriendStatus" class="dm-status" role="status"></p></form><div class="dm-code-row"><span>Your friend code</span><code id="dmFriendCode">${esc(social.friendCode || "—")}</code><button type="button" class="dm-action" data-copy-friend-code>Copy</button></div></section>
+      ${friends.length ? `<section class="dm-section"><div class="section-title"><span>FRIENDS</span><b>${friends.length}</b></div><div class="dm-list">${friendRows}</div></section>` : ""}
       ${blocked.length ? `<section class="dm-section"><div class="section-title"><span>BLOCKED</span><b>${blocked.length}</b></div><div class="dm-list">${blockedRows}</div></section>` : ""}
       ${state.socialError ? `<p class="dm-status dm-error" role="alert">${esc(state.socialError)}</p>` : ""}`;
     const form = $("#addFriendForm");
@@ -880,7 +976,7 @@
   }
   async function markConversationRead(conversationId, messageId = "") {
     if (!state.profile) return;
-    if (!conversation(conversationId)) return;
+    if (!conversation(conversationId) || !viewingConversation(conversationId)) return;
     const list = state.messages[conversationId] || [], latest = messageId || list[list.length - 1]?.id || "";
     const key = `${conversationId}:${latest}`, now = Date.now();
     if (now - (conversationReadAt.get(key) || 0) < 1500) return;
@@ -890,6 +986,8 @@
     try {
       const result = await api("/api/conversations/read", { method: "POST", body: JSON.stringify({ conversationId, ...(latest ? { messageId: latest } : {}) }) });
       if (version !== identityVersion) return;
+      // A late acknowledgement must not mark a newer, unseen message read.
+      if (!viewingConversation(conversationId) || (state.messages[conversationId]?.at(-1)?.id || "") !== latest) return;
       if (result.social) applySocial(result.social);
       clearConversationUnread(conversationId); renderConversations(); renderDMNav();
     } catch { /* Keep the badge; opening the conversation or the next message tries again. */ }
@@ -905,7 +1003,7 @@
   function groupCreateModal() {
     if (!state.profile) return authModal("login");
     const friends = state.social.friends || [];
-    modal("Start a group chat.", "Choose friends for a private room. Only the people you pick can read it.", `<form id="groupCreateForm"><label for="groupName">Group name<input id="groupName" required minlength="2" maxlength="40" autocomplete="off" placeholder="Weekend plans"></label><fieldset class="template-fieldset"><legend>Add friends</legend><div class="member-picker">${friends.length ? friends.map(friend => `<label class="member-choice"><input type="checkbox" value="${esc(friend.id)}" data-group-member><span>${esc(friend.emoji || "✦")} ${esc(friend.name)}</span></label>`).join("") : '<p class="field-hint">Add friends first, then start a group.</p>'}</div></fieldset><p id="groupCreateError" class="auth-error" role="alert"></p><button class="submit-button"${friends.length ? "" : " disabled"}>Create group</button></form>`, "#groupName");
+    modal("Start a group chat.", "Choose friends for a private room. Only the people you pick can read it.", `<form id="groupCreateForm"><label for="groupName">Group name<input id="groupName" required minlength="2" maxlength="40" autocomplete="off" placeholder="Weekend plans"></label><fieldset class="template-fieldset"><legend>Add friends</legend><div class="member-picker">${friends.length ? friends.map(friend => `<label class="member-choice"><input type="checkbox" value="${esc(friend.id)}" data-group-member>${avatarHtml(friend, { size: "xs" })}<span>${esc(friend.name)}</span></label>`).join("") : '<p class="field-hint">Add friends first, then start a group.</p>'}</div></fieldset><p id="groupCreateError" class="auth-error" role="alert"></p><button class="submit-button"${friends.length ? "" : " disabled"}>Create group</button></form>`, "#groupName");
     const generation = modalGeneration, version = identityVersion, form = $("#groupCreateForm");
     if (!form) return;
     form.onsubmit = async event => {
@@ -982,16 +1080,37 @@
   function renderMembers(filter = $("#memberSearch").value.toLowerCase()) {
     const online = state.members || [], query = String(filter ?? "").trim().toLowerCase();
     const members = online.filter(item => String(item.name || "").toLowerCase().includes(query));
-    $("#onlineCount").textContent = online.length; $("#activeMemberCount").textContent = members.length; $("#registeredCount").textContent = state.registered.toLocaleString(); $("#goalCount").textContent = state.registered.toLocaleString();
-    $("#goalFill").style.width = `${Math.min(100, state.registered / state.goal * 100)}%`;
+    $("#liveCount").textContent = online.length;
+    $(".member-pill").setAttribute("aria-label", `${online.length} ${online.length === 1 ? "person" : "people"} online. Open People`);
+    $("#onlineCount").textContent = online.length;
+    $("#activeMemberCount").textContent = members.length;
+    $("#peopleOnline").textContent = online.length;
+    $("#registeredCount").textContent = state.registered.toLocaleString();
     const row = item => `<div class="member-row">${avatarHtml(item, { className: "avatar", profileId: item.registered ? item.id : "" })}<span><b style="--name-hue:${hueFor(item.name)}">${esc(item.name)}${item.you === true ? " <small>(you)</small>" : ""}</b><small>${esc(item.about || (item.registered ? "Registered member" : "Guest"))}</small></span><i class="${esc(item.status || "online")}" title="${esc(item.status || "online")}"></i></div>`;
     // A search with no hits is not an empty room. The People page always shows everyone online.
     const emptyMembers = online.length ? `No one online matches “${esc(query)}”. Try another name.` : state.connected ? "You're here first. Say hello." : "Connecting to the chat…";
     const memberHint = online.length ? "Try a shorter name or clear the search." : state.connected ? "Open a room and start the conversation." : "This only takes a moment.";
     $("#memberList").innerHTML = members.length ? members.map(row).join("") : `<div class="empty-state"><span class="empty-orb" aria-hidden="true">✦</span><b>${emptyMembers}</b><small>${memberHint}</small></div>`;
-    const emptyPeople = state.connected ? "No one is online right now. Invite a friend." : "Connecting to the chat…";
-    const peopleHint = state.connected ? "Share an invite link. Friends can join as guests." : "This only takes a moment.";
-    $("#peopleList").innerHTML = online.length ? online.map(item => `<div class="person-card">${avatarHtml(item, { className: "avatar", profileId: item.registered ? item.id : "" })}<b>${esc(item.name)}</b><small>${item.registered ? "Member" : "Guest"}</small></div>`).join("") : `<div class="empty-state empty-state-wide"><span class="empty-orb" aria-hidden="true">✦</span><b>${emptyPeople}</b><small>${peopleHint}</small></div>`;
+    renderPeople();
+  }
+  function renderPeople() {
+    const filter = $("#peopleFilter").value.trim().toLowerCase(), list = $("#peopleList");
+    const visible = (state.members || []).filter(item => item.name?.toLowerCase().includes(filter));
+    const focusedId = document.activeElement?.closest?.("#peopleList [data-profile-id]")?.dataset.profileId;
+    const emptyPeople = filter ? "No matching people online." : state.connected ? "No one is online right now. Invite a friend." : "Connecting to the chat…";
+    const peopleHint = filter ? "Try a different name." : state.connected ? "Share an invite link. Friends can join as guests." : "This only takes a moment.";
+    list.innerHTML = visible.length ? visible.map(item => {
+      const profile = item.registered && item.id;
+      const label = item.you ? "You" : item.registered ? "Member" : "Guest";
+      const tag = profile ? "button" : "div";
+      const attrs = profile ? ` type="button" data-profile-id="${esc(item.id)}" aria-label="Open ${esc(item.name)}'s profile"` : "";
+      return `<${tag} class="person-card"${attrs}>
+        ${avatarHtml(item, { className: "avatar" })}
+        <span><b>${esc(item.name)}</b><small>${label}</small></span>
+        ${profile ? symbol("arrow") : ""}
+      </${tag}>`;
+    }).join("") : `<div class="empty-state empty-state-wide"><span class="empty-orb" aria-hidden="true">✦</span><b>${emptyPeople}</b><small>${peopleHint}</small></div>`;
+    if (focusedId) [...list.querySelectorAll("[data-profile-id]")].find(node => node.dataset.profileId === focusedId)?.focus({ preventScroll: true });
   }
   function renderMessageActions(item) {
     if (item.pending) return '<span class="message-delivery">Sending…</span>';
@@ -1007,20 +1126,22 @@
       const people = list.slice(0, 8).map(person => person?.you === true || person?.id === who ? "You" : person?.name || "Someone").join(", ");
       return `<button type="button" class="reaction ${mine ? "is-mine" : ""}" data-react="${esc(item.id)}" data-emoji="${esc(emoji)}" data-action-key="reaction:${esc(emoji)}" aria-pressed="${mine}" aria-label="${esc(label)}: ${list.length} ${list.length === 1 ? "reaction" : "reactions"}. ${mine ? "Remove your reaction" : "Add your reaction"}" title="${esc(people)}${list.length > 8 ? ` and ${list.length - 8} more` : ""}" ${busy ? 'aria-disabled="true"' : ""}>${esc(emoji)} <span>${list.length}</span></button>`;
     }).join("");
-    const picker = `<button type="button" class="message-tool" data-reaction-picker="${esc(item.id)}" data-action-key="react" aria-label="Choose a reaction" aria-haspopup="dialog" ${busy ? 'aria-disabled="true"' : ""}>☺ <span>React</span></button>`;
-    const reply = state.replySupport ? `<button type="button" class="message-tool" data-reply="${esc(item.id)}" data-action-key="reply">↩ Reply</button>` : "";
-    const copy = `<button type="button" class="message-tool" data-copy-message="${esc(item.id)}" data-action-key="copy" aria-label="Copy message text">⧉ <span>Copy</span></button>`;
+    const picker = `<button type="button" class="message-tool" data-reaction-picker="${esc(item.id)}" data-action-key="react" aria-label="Choose a reaction" aria-haspopup="dialog" ${busy ? 'aria-disabled="true"' : ""} title="React">${symbol("smile")}<span>React</span></button>`;
+    const reply = state.replySupport ? `<button type="button" class="message-tool" data-reply="${esc(item.id)}" data-action-key="reply" title="Reply" aria-label="Reply">${symbol("reply")}<span>Reply</span></button>` : "";
+    const copy = `<button type="button" class="message-tool" data-copy-message="${esc(item.id)}" data-action-key="copy" aria-label="Copy message text" title="Copy">${symbol("copy")}<span>Copy</span></button>`;
     const owned = state.editSupport && item.owned === true;
-    const edit = owned ? `<button type="button" class="message-tool" data-edit-message="${esc(item.id)}" data-action-key="edit" aria-label="Edit your message">✎ <span>Edit</span></button>` : "";
-    const remove = owned ? `<button type="button" class="message-tool danger-tool" data-delete-message="${esc(item.id)}" data-action-key="delete" aria-label="Delete your message">✕ <span>Delete</span></button>` : "";
-    return reactions + picker + reply + copy + edit + remove;
+    const edit = owned ? `<button type="button" class="message-tool" data-edit-message="${esc(item.id)}" data-action-key="edit" aria-label="Edit your message" title="Edit">${symbol("edit")}<span>Edit</span></button>` : "";
+    const remove = owned ? `<button type="button" class="message-tool danger-tool" data-delete-message="${esc(item.id)}" data-action-key="delete" aria-label="Delete your message" title="Delete">${symbol("trash")}<span>Delete</span></button>` : "";
+    const report = state.profile && !item.owned && !item.optimistic
+      ? `<button type="button" class="message-tool" data-report="message" data-target-id="${esc(item.id)}" data-action-key="report" aria-label="Report message" title="Report">${symbol("report")}<span>Report</span></button>` : "";
+    return reactions + `<span class="message-toolbar" role="group" aria-label="Message actions">${picker}${reply}${copy}${edit}${remove}${report}</span>`;
   }
   function renderMessage(item, actions = renderMessageActions(item)) {
     const stamp = new Date(item.createdAt ?? NaN), reply = replySnapshot(item.replyTo);
     const time = Number.isFinite(stamp.getTime()) ? `<time datetime="${stamp.toISOString()}" title="${esc(stamp.toLocaleString())}">${esc(messageTime.format(stamp))}</time>` : "";
     const editedStamp = new Date(item.editedAt ?? NaN);
     const edited = item.editedAt ? `<span class="message-edited"${Number.isFinite(editedStamp.getTime()) ? ` title="${esc(`Edited ${editedStamp.toLocaleString()}`)}"` : ""}>(edited)</span>` : "";
-    const quote = reply ? `<button type="button" class="message-quote" data-jump-reply="${esc(reply.id)}" aria-label="Go to original message from ${esc(reply.user)}"><span aria-hidden="true">↩</span><b>${esc(reply.user)}</b><span class="quote-text">${esc(reply.text)}</span></button>` : "";
+    const quote = reply ? `<button type="button" class="message-quote" data-jump-reply="${esc(reply.id)}" aria-label="Go to original message from ${esc(reply.user)}">${symbol("reply")}<b>${esc(reply.user)}</b><span class="quote-text">${esc(reply.text)}</span></button>` : "";
     const ownMessage = item.owned === true || item.optimistic === true, mentioned = !ownMessage && mentionsName(item.text), activeConv = activeConversation();
     let receipts = "";
     if (ownMessage && activeConv && Array.isArray(item.readBy) && item.readBy.length) {
@@ -1080,7 +1201,8 @@
     $("#partyInvite").classList.toggle("hidden", !state.parties.some(item => item.id === state.active) || !createdPartyInvites.has(state.active));
     $("#serverSettingsButton").classList.toggle("hidden", !activeServer || !isServerOwner(activeServer));
     $("#conversationSettingsButton").classList.toggle("hidden", !activeConv || !state.social.signedIn);
-    $("#chatView").classList.toggle("dm-thread", !!activeConv);
+    $("#chatView").classList.toggle("dm-thread", !!activeConv || state.view === "dms");
+    $("#chatView").classList.toggle("dm-empty", state.view === "dms" && !activeConv);
     const readOnlyChannel = composerReadOnly(), readOnlyNotice = readOnlyNoticeText();
     $("#readOnlyNotice").textContent = readOnlyNotice;
     $("#readOnlyNotice").classList.toggle("hidden", !readOnlyNotice);
@@ -1096,19 +1218,29 @@
     const otherMember = activeConv?.type === "dm" ? (activeConv.members || []).find(member => !member.you) : null;
     const conversationSubtitle = activeConv ? (activeConv.type === "group" ? `Private group · ${(activeConv.members || []).length} members` : (otherMember?.online ? "Online now" : "Offline")) : "";
     const isDMHome = state.view === "dms" && !activeConv;
-    const channelInfo = isDMHome ? ["Direct messages", "Private conversations with your friends.", "✉", state.social.signedIn ? "Choose a conversation in the sidebar, or start a new one." : "Sign in to send private messages and keep them across devices."] : activeConv ? [activeConv.name, conversationSubtitle, activeConv.emoji || "✉", activeConv.type === "group" ? "Only the people in this group can read these messages." : `Only you and ${activeConv.name} can read these messages.`] : info[state.active] || [current.name, current.topic || "Come in and say hello.", current.emoji || "✦", current.topic || "A friendly space for good conversation."];
-    renderHeader(); $("#topicText").textContent = channelInfo[3];
+    const channelInfo = isDMHome ? ["Direct messages", "Private conversations with your friends.", "✉", state.social.signedIn ? "Choose a conversation in the sidebar, or start a new one." : "Sign in to send private messages and keep them across devices."] : activeConv ? [activeConv.name, conversationSubtitle, activeConv.emoji || "✉", activeConv.type === "group" ? "Private group chat" : `Direct messages with ${activeConv.name}`] : info[state.active] || [current.name, current.topic || "Come in and say hello.", current.emoji || "✦", current.topic || "A friendly space for good conversation."];
+    renderHeader();
+    const publicIntro = state.view === "chat" && !items.length && roomNotes[artFor(state.active)]?.[3];
+    $("#topicText").textContent = publicIntro || channelInfo[3];
     const isFollowing = state.followingRooms.includes(state.active);
     $("#followButton").classList.toggle("hidden", !!activeConv || state.view === "dms");
     $("#followButton").textContent = isFollowing ? "✓ Following" : "✧ Follow";
     $("#followButton").classList.toggle("following", isFollowing);
     $("#followButton").setAttribute("aria-pressed", String(isFollowing));
-    $("#musicPanel").classList.toggle("hidden", state.active !== "music");
+    $("#musicPanel").classList.toggle("hidden", state.active !== "music" || state.view === "dms");
     renderWorldHistory();
     if (state.view === "dms" && !activeConv) {
-      const landing = state.social.signedIn
-        ? `<div class="welcome-card dm-welcome has-art"><img class="welcome-art" src="assets/community-art.svg" alt="" decoding="async"><span aria-hidden="true">✉</span><div><small class="welcome-kicker">DIRECT MESSAGES</small><h2>Pick up a private conversation.</h2><p>Choose a chat in the sidebar, message a friend, or start a small group.</p><div class="empty-actions"><button class="primary-action" data-new-group>Start a group chat</button><button class="text-action" data-focus-add-friend>Add a friend</button></div></div></div>`
-        : `<div class="welcome-card dm-welcome has-art"><img class="welcome-art" src="assets/community-art.svg" alt="" decoding="async"><span aria-hidden="true">✉</span><div><small class="welcome-kicker">PRIVATE CONVERSATIONS</small><h2>Sign in to your messages.</h2><p>Friends, direct messages, and private group chats stay with your account on every device.</p><div class="empty-actions"><button class="primary-action" data-open-auth>Sign in</button></div></div></div>`;
+      const signedIn = state.social.signedIn, hasFriends = signedIn && state.social.friends?.length;
+      const introduction = !signedIn
+        ? `<h2>Message your friends</h2><p>Sign in to start a direct message or a private group chat on any device.</p>
+          <div class="empty-actions"><button class="primary-action" data-open-auth>Sign in</button><button type="button" class="text-action" data-explore-rooms>Explore public rooms</button></div>`
+        : hasFriends
+          ? `<h2>Pick up a private conversation.</h2><p>Choose a friend to message or bring a few people together in a group.</p>
+            <div class="empty-actions"><button class="primary-action" data-new-group>Start a group chat</button><button class="text-action" data-focus-add-friend>Add a friend</button></div>`
+          : `<h2>Start a conversation</h2><p>Find someone in People or add a friend with their email or friend code.</p>
+            <div class="empty-actions"><button class="primary-action" data-find-people>Find people</button><button class="text-action" data-focus-add-friend>Add a friend</button></div>`;
+      const landing = `<div class="welcome-card dm-welcome has-art"><span class="welcome-art art-frame" data-scene="community" aria-hidden="true"><span class="scene-art"></span></span>
+        <div><small class="welcome-kicker">PRIVATE CONVERSATIONS</small>${introduction}</div></div>`;
       feed.setAttribute("aria-busy", "false");
       syncMessageList(list, [{ key: "dm-landing", html: landing }]);
       finish(); renderVoice(); return;
@@ -1129,16 +1261,24 @@
       const activeChannel = channelContext?.channel || {}, banner = /^https?:\/\//i.test(activeServer.banner || "") ? activeServer.banner : "";
       const welcome = activeServer.welcome || activeServer.description || `This is the start of ${activeServer.name}.`, owner = isServerOwner(activeServer);
       const startAction = !items.length && !readOnlyChannel && activeChannel.type !== "voice" ? `<div class="empty-actions"><button class="primary-action" data-compose>Start the conversation</button>${owner ? `<button class="text-action" data-server-settings="${esc(activeServer.id)}">Server settings</button>` : ""}</div>` : "";
-      rows.push({ key: `server-welcome:${activeServer.id}`, html: `<section class="server-welcome" aria-label="${esc(activeServer.name)} welcome">${banner ? `<img class="server-welcome-banner" src="${esc(banner)}" alt="" loading="lazy">` : ""}<div class="server-welcome-copy"><span class="server-welcome-icon" style="--h:${hueFor(activeServer.id || activeServer.name)}" aria-hidden="true">${esc(activeServer.emoji || "✳")}</span><div><small>WELCOME TO ${esc(activeServer.name.toUpperCase())}</small><h2>${esc(activeServer.name)}</h2><p>${esc(welcome)}</p>${activeServer.description && welcome !== activeServer.description ? `<p class="server-welcome-description">${esc(activeServer.description)}</p>` : ""}${startAction}</div></div></section>` });
+      rows.push({ key: `server-welcome:${activeServer.id}`, html: `<section class="server-welcome" aria-label="${esc(activeServer.name)} welcome">${banner ? `<img class="server-welcome-banner" src="${esc(banner)}" alt="" loading="lazy">` : ""}<div class="server-welcome-copy"><span class="server-welcome-icon" style="--h:${hueFor(activeServer.id || activeServer.name)}" aria-hidden="true">${esc(activeServer.emoji || "✳")}</span><div><small>WELCOME TO ${esc(activeServer.name.toUpperCase())}</small><h2>${esc(activeServer.name)}</h2><p>${esc(welcome)}</p>${activeServer.description && welcome !== activeServer.description ? `<p class="server-welcome-description">${esc(activeServer.description)}</p>` : ""}${startAction}${state.profile && !owner ? `<button type="button" class="text-action" data-report="server" data-target-id="${esc(activeServer.id)}">Report server</button>` : ""}</div></div></section>` });
     }
     if (!items.length && activeConv) {
       const writable = !composerReadOnly();
       rows.push({ key: `conversation-welcome:${activeConv.id}`, html: `<div class="welcome-card dm-welcome"><span aria-hidden="true">${esc(activeConv.emoji || "✉")}</span><div><small class="welcome-kicker">${activeConv.type === "group" ? "PRIVATE GROUP" : "DIRECT MESSAGE"}</small><h2>${activeConv.type === "group" ? `Welcome to ${esc(activeConv.name)}.` : `Say hello to ${esc(activeConv.name)}.`}</h2><p>${esc(channelInfo[3])}</p>${writable ? '<div class="empty-actions"><button class="primary-action" data-compose>Write the first message</button></div>' : ""}</div></div>` });
+    } else if (!items.length && state.active === "music") {
+      rows.push({ key: "music-welcome", html: `<div class="music-welcome">${symbol("music")}<b>What are you listening to?</b><p>Tell the room about your favorite track.</p></div>` });
     } else if (!items.length && !activeServer) {
       const hiddenHistory = state.active === "global" && worldHistoryReset;
-      const heading = hiddenHistory ? "You’re starting with a fresh view." : `Start the conversation in ${channelInfo[0]}.`;
-      const emptyArt = artFor(state.active);
-      rows.push({ key: "empty", html: `<div class="welcome-card${emptyArt ? " has-art" : ""}">${emptyArt ? `<img class="welcome-art" src="${emptyArt}" alt="" decoding="async">` : ""}<span aria-hidden="true">${esc(channelInfo[2])}</span><div><small class="welcome-kicker">A FRESH PAGE</small><h2>${esc(heading)}</h2>${hiddenHistory ? "" : `<p>${esc(channelInfo[3])}</p>`}<div class="empty-actions"><button class="primary-action" data-compose>${hiddenHistory ? "Write a hello" : "Write the first hello"}</button><button class="text-action" data-search-open>Find another room</button></div></div></div>` });
+      const heading = hiddenHistory ? "You’re starting with a fresh view." : `Welcome to ${channelInfo[0]}`;
+      const art = artFor(state.active);
+      const intro = hiddenHistory ? "Earlier messages are hidden on this device. You can bring them back anytime." : channelInfo[3];
+      const action = hiddenHistory ? '<button class="primary-action" data-restore-history>Show earlier messages</button>' : '<button class="primary-action" data-compose>Write the first hello</button>';
+      const other = hiddenHistory ? '<button class="text-action" data-compose>Write a hello</button>' : '<button class="text-action" data-search-open>Find another room</button>';
+      rows.push({ key: "empty", html: `<div class="welcome-card${art ? " has-art" : ""}">
+        ${art ? `<span class="welcome-art art-frame" aria-hidden="true" data-scene="${art}"><span class="scene-art"></span></span>` : `<span aria-hidden="true">${esc(channelInfo[2])}</span>`}
+        <div><h2>${esc(heading)}</h2><p>${esc(intro)}</p><div class="empty-actions">${action}${other}</div></div>
+      </div>` });
     }
     let previousDay = "";
     for (const item of items) {
@@ -1232,7 +1372,7 @@
   async function loadChannel(id) {
     const version = identityVersion;
     loadingChannels.add(id); delete state.channelErrors[id]; if (state.active === id) renderMessages();
-    try { const data = await api(`/api/messages?channel=${encodeURIComponent(id)}&guestId=${encodeURIComponent(state.guest.id)}`); if (version === identityVersion) { mergeMessages(id, data.messages || []); initializeWorldHistory(id, data.messages || []); } }
+    try { const data = await api(`/api/messages?channel=${encodeURIComponent(id)}&guestId=${encodeURIComponent(state.guest.id)}`); if (version === identityVersion) { mergeMessages(id, data.messages || []); initializeWorldHistory(id); } }
     catch (error) { if (version === identityVersion) state.channelErrors[id] = error.message; }
     finally { loadingChannels.delete(id); if (version === identityVersion && state.active === id) renderMessages(); }
   }
@@ -1252,7 +1392,7 @@
     try { socialData = await api(`/api/social?guestId=${encodeURIComponent(state.guest.id)}`); } catch { socialData = null; }
     if (version !== identityVersion) return;
     if (socialData) applySocial(socialData, { render: false, quiet: true });
-    state.loading = false; delete state.channelErrors[channel]; initializeWorldHistory(channel, data.messages || []);
+    state.loading = false; delete state.channelErrors[channel]; initializeWorldHistory(channel);
     state.rooms = data.rooms || []; state.parties = data.parties || []; state.servers = [...new Map((data.servers || []).map(server => [server.id, server])).values()];
     state.serverTemplates = Array.isArray(data.serverTemplates) && data.serverTemplates.length ? data.serverTemplates : defaultServerTemplates;
     state.discoveryCategories = Array.isArray(data.discoveryCategories) && data.discoveryCategories.length ? data.discoveryCategories : defaultDiscoveryCategories;
@@ -1263,18 +1403,16 @@
     const following = state.followingRooms.filter(id => accessible.has(id));
     if (following.length !== state.followingRooms.length) { state.followingRooms = following; prunedSaved = true; }
     if (prunedSaved) save();
-    mergeMessages(channel, data.messages || []); state.members = data.members || []; state.registered = Number(data.registeredCount) || 1428; state.goal = Number(data.memberGoal) || 1500; state.replySupport = data.features?.messageReplies === true; state.deliverySupport = data.features?.messageDeliveryIds === true; state.editSupport = data.features?.messageEdit === true; state.cleanupSupport = data.features?.safeSelfCleanup === true;
-    if (state.view === "dms" && state.profile && !activeConversation() && state.social.conversations.length) {
-      const picked = state.social.conversations[0]; state.active = picked.id; enterMessageRoom(picked.id); restoreDraft(); save();
-      loadChannel(picked.id).then(() => { if (state.view === "dms" && state.active === picked.id) markConversationRead(picked.id); });
-    }
+    if (data.features?.transport) usePolling = data.features.transport === "poll";
+    mergeMessages(channel, data.messages || []); state.members = data.members || []; state.registered = Number(data.registeredCount) || 0; state.replySupport = data.features?.messageReplies === true; state.deliverySupport = data.features?.messageDeliveryIds === true; state.editSupport = data.features?.messageEdit === true; state.cleanupSupport = data.features?.safeSelfCleanup === true;
+    if (state.view === "dms") resumeConversation();
     renderRoomList(); renderMessages(); renderMembers(); renderConversations(); syncDMLayout(); updateMusic(data.music || null); restoreDraft();
   }
   function connectLive() {
     state.stream?.close();
     if (usePolling) { pollingHasSnapshot = false; clearInterval(pollTimer); polling = false; pollUpdates(); pollTimer = setInterval(pollUpdates, 900); return; }
     const query = new URLSearchParams({ guestId: state.guest.id, name: name(), peerId: state.peerId });
-    const stream = new EventSource(`${API_BASE}/api/events?${query}`, { withCredentials: true }); state.stream = stream;
+    const stream = new EventSource(`/api/events?${query}`, { withCredentials: true }); state.stream = stream;
     let seenOpen = false;
     stream.onopen = () => {
       clearTimeout(reconnectTimer); setConnected(true, "Live");
@@ -1314,7 +1452,7 @@
         if (conversation(data.channel)) scheduleSocialRefresh();
       }
       if (data.type === "presence") {
-        state.members = data.members || []; state.registered = Number(data.registeredCount) || 1428; renderMembers(); if (mentionPicker.open) refreshMentions();
+        state.members = data.members || []; state.registered = Number(data.registeredCount) || 0; renderMembers(); if (mentionPicker.open) refreshMentions();
         const byId = new Map(state.members.map(member => [member.id, member]));
         let messagesChanged = false;
         for (const list of Object.values(state.messages)) for (const item of list || []) {
@@ -1329,6 +1467,12 @@
       }
       if (data.type === "profile") applyProfileLiveEvent(data);
       if (data.type === "social") scheduleSocialRefresh();
+      // Friendship changes come from the other participant too. Ask for a
+      // fresh viewer-specific profile, including any loss of permission.
+      if (activeProfilePopup && !socialActionBusy && (data.type === "social" ||
+          (data.type === "profile" && data.profileId === activeProfilePopup.profileId))) {
+        refreshProfilePopup(activeProfilePopup.profileId);
+      }
       if (data.type === "conversation-read" && typeof data.channel === "string") {
         // A read marker covers every earlier message, not only the newest one. Apply it to own messages up to that point.
         const conv = conversation(data.channel), list = state.messages[data.channel] || [], targetIndex = list.findIndex(message => message.id === data.messageId), readerId = data.readerId, selfId = (conv?.members || []).find(member => member.you === true)?.id;
@@ -1384,7 +1528,7 @@
       }
   }
   async function pollUpdates() {
-    // Localhost pages use the live stream. A visibility change must not also replay the event ring.
+    // A live SSE stream and a polling loop must never replay the same events.
     if (!usePolling || polling) return; polling = true;
     const run = ++pollRun, version = identityVersion;
     try {
@@ -1409,7 +1553,7 @@
         if (version !== identityVersion) return;
       }
       const presenceChanged = JSON.stringify(state.members) !== JSON.stringify(result.members || []);
-      state.members = result.members || []; state.registered = Number(result.registeredCount) || state.registered; if (presenceChanged) { renderMembers(); if (mentionPicker.open) refreshMentions(); }
+      state.members = result.members || []; state.registered = Number(result.registeredCount ?? state.registered) || 0; if (presenceChanged) { renderMembers(); if (mentionPicker.open) refreshMentions(); }
       // The history refresh is a repair path. Keep the live connection if it fails.
       if (Date.now() - lastMessageSync > 4500) {
         const channel = state.active;
@@ -1459,11 +1603,11 @@
     navigationGeneration++;
     if (channel.type === "voice") return selectVoiceRoom(id);
     if (targetView === "dms") { state.dmListOpen = false; syncDMLayout(); }
-    if (id === state.active && state.view === targetView) { await loadChannel(id); if (targetView === "dms") markConversationRead(id); return; }
-    saveDraft(); clearTyping();
+    if (id === state.active && state.view === targetView) { recordNavigation(); await loadChannel(id); if (targetView === "dms") markConversationRead(id); return; }
+    rememberRoom(); saveDraft(); clearTyping();
     state.active = id; enterMessageRoom(id); save(); restoreDraft();
     if (targetView === "dms") {
-      setView("dms"); state.dmListOpen = false; syncDMLayout();
+      setView("dms", { openList: false });
       renderRoomList(); renderConversations(); renderMessages(); await loadChannel(id); markConversationRead(id);
     } else {
       renderRoomList(); setView("chat"); renderMessages(); await loadChannel(id);
@@ -1511,10 +1655,9 @@
     const input = $("#roomDirectorySearch"), results = $("#roomDirectoryResults"), buttons = $("#roomDirectoryFilters"), readAll = $("#directoryReadAll");
     $("#directoryDiscover").onclick = () => { closeModal(); discoveryModal(); };
     let mode = "all", previousMarkup = "", matches = [];
-    const badgeTotals = () => ({
-      unread: Object.values(state.unread).reduce((total, value) => total + (Number(value) || 0), 0),
-      mentions: Object.values(state.mentions).reduce((total, value) => total + (Number(value) || 0), 0)
-    });
+    const hasUnreadRooms = () => allRooms().some(item =>
+      item.type !== "conversation" && (state.unread[item.id] || state.mentions[item.id])
+    );
     const render = () => {
       const term = input.value.trim().toLowerCase();
       const available = [...new Map(allRooms().filter(item => item.type !== "conversation").map(item => [item.id, item])).values()];
@@ -1542,15 +1685,16 @@
         const invite = server && (owned || server.membersCanInvite !== false) ? `<button type="button" data-server-invite="${esc(server.id)}" aria-label="Invite to ${esc(server.name)}">Invite</button>` : "";
         const create = owned ? `<button type="button" data-add-channel="${esc(server.id)}" aria-label="Add channel to ${esc(server.name)}">＋ Channel</button>` : "";
         const settings = owned ? `<button type="button" data-server-settings="${esc(server.id)}" aria-label="Server settings for ${esc(server.name)}">⚙ Settings</button>` : "";
-        return `<section class="directory-section"><div class="directory-heading"><h3>${esc(heading)}</h3><div class="directory-actions">${invite}${create}${settings}</div></div>${items.map(roomRow).join("")}</section>`;
+        const report = server && state.profile && !owned ? `<button type="button" data-report="server" data-target-id="${esc(server.id)}" aria-label="Report ${esc(server.name)}">Report</button>` : "";
+        return `<section class="directory-section"><div class="directory-heading"><h3>${esc(heading)}</h3><div class="directory-actions">${invite}${create}${settings}${report}</div></div>${items.map(roomRow).join("")}</section>`;
       };
       const roomRow = item => {
         const voice = item.type === "voice";
-        const current = voice ? state.view === "voice" && (state.voiceSelection || state.voiceRoom) === item.id : state.active === item.id;
+        const current = voice ? state.view === "voice" && voiceTabRoom() === item.id : state.view === "chat" && state.active === item.id;
         const following = state.followingRooms.includes(item.id);
         const details = voice ? "Voice" : item.type === "party" ? "Private chat" : item.serverId ? (item.type === "announcement" ? "Announcement channel" : item.private ? "Private channel" : "Text channel") : "Public chat";
         const follow = voice ? "" : `<button type="button" class="directory-follow" data-directory-follow="${esc(item.id)}" aria-pressed="${following}" aria-label="Follow ${esc(item.name)}" title="${following ? "Unfollow" : "Follow"} ${esc(item.name)}">${following ? "★" : "☆"}</button>`;
-        return `<div class="directory-entry"><button type="button" class="directory-row" data-directory-room="${esc(item.id)}"${current ? ' aria-current="true"' : ""}><span class="directory-glyph" aria-hidden="true">${esc(item.emoji || "#")}</span><span class="directory-name"><b>${esc(item.name)}</b><small class="directory-meta">${details}${following ? " · Following" : ""}</small></span>${draftBadge(item.id)}${mentionBadge(item.id)}${unreadBadge(item.id)}<span class="directory-arrow" aria-hidden="true">›</span></button>${follow}</div>`;
+        return `<div class="directory-entry"><button type="button" class="directory-row" data-directory-room="${esc(item.id)}"${current ? ' aria-current="true"' : ""}><span class="directory-glyph" data-scene="${artFor(item.id)}" aria-hidden="true">${symbol(voice ? "voice" : artFor(item.id),item.emoji || "#")}</span><span class="directory-name"><b>${esc(item.name)}</b><small class="directory-meta">${details}${following ? " · Following" : ""}</small></span>${draftBadge(item.id)}${mentionBadge(item.id)}${unreadBadge(item.id)}<span class="directory-arrow" aria-hidden="true">›</span></button>${follow}</div>`;
       };
       const empty = term ? "No matching rooms." : mode === "unread" ? "You’re caught up." : mode === "mentions" ? "No unread mentions. You’re all caught up." : "Star a room to add it to Following.";
       const markup = matches.length ? [...groups].map(([key, items]) => section(key, items)).join("") : `<p class="directory-empty">${empty}</p>`;
@@ -1569,15 +1713,16 @@
       const status = $("#roomDirectoryStatus");
       const count = `${matches.length} ${matches.length === 1 ? "room" : "rooms"}`;
       if (status.textContent !== count) status.textContent = count;
-      const totals = badgeTotals();
-      readAll.disabled = !totals.unread && !totals.mentions;
+      readAll.disabled = !hasUnreadRooms();
       // A disabled button loses focus, so hand it to the active filter instead.
       if (readAll.disabled && document.activeElement === readAll) (buttons.querySelector?.(".active") || input).focus({ preventScroll: true });
     };
     readAll.onclick = () => {
-      const totals = badgeTotals();
-      if (!totals.unread && !totals.mentions) return;
-      state.unread = {}; state.mentions = {}; save();
+      if (!hasUnreadRooms()) return;
+      for (const item of allRooms()) {
+        if (item.type !== "conversation") { delete state.unread[item.id]; delete state.mentions[item.id]; }
+      }
+      save();
       renderRoomList(); render();
     };
     input.oninput = render;
@@ -1631,13 +1776,13 @@
     menu.classList.remove("hidden");
     menu.innerHTML = mentionPicker.choices.map((member, index) => `<button type="button" class="mention-choice" id="mentionOption${index}" role="option" data-mention-choice="${index}" aria-selected="${index === mentionPicker.index}"><span aria-hidden="true">${esc(member.emoji || "✦")}</span><b>@${esc(member.name.trim())}</b></button>`).join("");
     // Keep focus in the textarea and name the active option for screen readers.
-    input.setAttribute("aria-expanded", "true"); input.setAttribute("aria-controls", "mentionMenu"); input.setAttribute("aria-activedescendant", `mentionOption${mentionPicker.index}`);
+    input.setAttribute("aria-controls", "mentionMenu"); input.setAttribute("aria-activedescendant", `mentionOption${mentionPicker.index}`);
   }
   function closeMentionMenu() {
     if (!mentionPicker.open) return;
     mentionPicker.open = false; mentionPicker.choices = []; mentionPicker.index = 0; mentionPicker.term = "";
     const menu = $("#mentionMenu"); menu.classList.add("hidden"); menu.innerHTML = "";
-    const input = $("#messageInput"); input.setAttribute("aria-expanded", "false"); input.removeAttribute?.("aria-activedescendant");
+    const input = $("#messageInput"); input.removeAttribute?.("aria-controls"); input.removeAttribute?.("aria-activedescendant");
   }
   function refreshMentions() {
     const query = mentionQuery();
@@ -1722,6 +1867,43 @@
       modal("Copy this message.", "Your browser couldn’t use the clipboard. Select the text below and copy it.", `<label for="copyMessageText">Message text</label><textarea id="copyMessageText" class="copy-message-text" rows="5" readonly>${esc(item.text)}</textarea>`);
       $("#copyMessageText").focus(); $("#copyMessageText").select();
     }
+  }
+  function reportDialog(targetType, targetId) {
+    if (!state.profile || !targetId || !["message", "account", "server"].includes(targetType)) return;
+    const channel = state.active;
+    const item = targetType === "message" && visibleMessages(channel).find(m => m.id === targetId);
+    if (targetType === "message" && (!item || item.pending || item.failed || item.owned)) return;
+    const labels = { spam: "Spam", harassment: "Harassment", impersonation: "Impersonation", inappropriate: "Inappropriate content", scam: "Scam", abuse: "Abuse", other: "Other" };
+    const context = item ? `<blockquote>${esc(item.text.slice(0, 180))}${item.text.length > 180 ? "…" : ""}</blockquote>` : "";
+    modal(`Report ${targetType}`, "TurboChat moderators will review your report. It won’t appear in chat.", `
+      <form id="reportForm" class="report-form">
+        ${context}
+        <label>Reason<select id="reportCategory" required><option value="">Choose a reason</option>
+          ${Object.entries(labels).map(([key, label]) => `<option value="${key}">${label}</option>`).join("")}
+        </select></label>
+        <label>More details (optional)<textarea maxlength="500" id="reportDetails" rows="3" placeholder="What happened?"></textarea></label>
+        <p id="reportError" class="form-error" role="alert"></p>
+        <div class="modal-actions"><button type="button" id="reportCancel" class="secondary-action">Cancel</button>
+          <button type="submit" id="reportSend" class="submit-button">Send report</button></div>
+      </form>`, "#reportCategory");
+    const generation = modalGeneration, version = identityVersion, form = $("#reportForm");
+    $("#reportCancel").onclick = closeModal;
+    form.onsubmit = async event => {
+      event.preventDefault();
+      const submit = $("#reportSend");
+      if (generation !== modalGeneration || version !== identityVersion || submit.disabled) return;
+      const data = { targetType, targetId, category: $("#reportCategory").value, details: $("#reportDetails").value.trim() };
+      if (item) data.channel = channel;
+      submit.disabled = true;
+      try {
+        await api("/api/reports", { method: "POST", body: JSON.stringify(data) });
+        if (generation !== modalGeneration || version !== identityVersion) return;
+        closeModal(); toast("Report sent to the moderators.");
+      } catch (error) {
+        if (generation !== modalGeneration || version !== identityVersion) return;
+        submit.disabled = false; $("#reportError").textContent = error.message;
+      }
+    };
   }
   function editableMessage(messageId) {
     const item = visibleMessages(state.active).find(message => message.id === messageId && !message.pending && !message.failed);
@@ -1813,7 +1995,7 @@
     const selected = new Set(selectedIds || []);
     const candidates = (server.members || []).filter(member => !member.owner && !(member.you && isServerOwner(server)));
     if (!candidates.length) return `<p class="field-hint">No other members yet. Only you can see this channel until more people join.</p>`;
-    return `<div class="member-picker">${candidates.map(member => `<label class="member-choice"><input type="checkbox" id="${prefix}-${esc(member.id)}" value="${esc(member.id)}" ${selected.has(member.id) ? "checked" : ""}><span>${esc(member.emoji || "✦")} ${esc(member.name)}${member.you ? " (you)" : ""}</span></label>`).join("")}</div>`;
+    return `<div class="member-picker">${candidates.map(member => `<label class="member-choice"><input type="checkbox" id="${prefix}-${esc(member.id)}" value="${esc(member.id)}" ${selected.has(member.id) ? "checked" : ""}>${avatarHtml(member, { size: "xs" })}<span>${esc(member.name)}${member.you ? " (you)" : ""}</span></label>`).join("")}</div>`;
   }
   function selectedMemberIds(server, prefix = "editChannelMember") {
     const candidates = (server.members || []).filter(member => !member.owner && !(member.you && isServerOwner(server)));
@@ -2406,6 +2588,7 @@
       <p id="profileError" class="auth-error" role="alert" aria-live="assertive"></p>
       <div class="profile-save-row"><button type="submit" class="submit-button" id="profileSaveButton">Save profile</button><span id="profileUnsavedHint" class="profile-unsaved-hint" role="status" aria-live="polite"></span></div>
     </form>
+    ${state.profile?.isAdmin ? `<a id="profileAdmin" class="subtle-button" href="admin.html" target="_blank" rel="noopener">Administration ↗</a>` : ""}
     <button id="profileSignOut" class="subtle-button">Sign out</button>
     ${canManageParty() ? `<button id="profileManageParty" class="subtle-button">Manage this private party</button>` : ""}
     ${state.cleanupSupport ? `<div class="account-danger-zone"><b>Account privacy</b><p>Remove an unused account when you no longer need it. Shared content stays protected.</p><button id="deleteAccountOpen" class="danger-outline" type="button">Delete unused account</button></div>` : ""}`;
@@ -2555,6 +2738,7 @@
         <div class="profile-actions">
           ${isSelf ? `<button type="button" id="profilePopupEdit" class="submit-button">Edit profile</button>` : ""}
           ${!isSelf && state.profile ? friendshipControlsHtml(friendship, profileId, p, data.requestId || "") : ""}
+          ${!isSelf && state.profile ? `<button type="button" class="text-action" data-report="account" data-target-id="${esc(profileId)}">Report account</button>` : ""}
           ${state.profile && friendship === "friends" ? `<button type="button" id="profilePopupMessage" class="secondary-action">Message</button>` : ""}
         </div>
       </div>
@@ -2571,35 +2755,37 @@
     activeProfilePopup = { profileId, data: { ...data, profile: p }, token };
     bindProfilePopupControls(profileId);
   }
-  async function refreshProfilePopup(profileId) {
-    if (!activeProfilePopup || activeProfilePopup.profileId !== profileId) return;
-    const token = activeProfilePopup.token;
-    try {
-      const query = `userId=${encodeURIComponent(profileId)}${state.profile ? "" : `&guestId=${encodeURIComponent(state.guest.id)}`}`;
-      const data = await api(`/api/profile?${query}`);
-      if (!activeProfilePopup || activeProfilePopup.profileId !== profileId || activeProfilePopup.token !== token || !$("#profilePopupRoot")) return;
-      renderProfilePopup(profileId, data, token);
-    } catch { /* Keep the current popup usable when a background refresh fails. */ }
-  }
   async function openProfilePopup(profileId) {
     if (!profileId || accountBusy) return;
     const token = String(++profilePopupToken);
     modal("Loading profile…", "", `<div class="profile-popup profile-popup-loading" id="profilePopupRoot" data-profile-id="${esc(profileId)}" data-popup-request="${token}" role="status" aria-live="polite"><span class="profile-loading-spinner" aria-hidden="true"></span><p>Loading profile…</p></div>`);
-    activeProfilePopup = null;
+    activeProfilePopup = { profileId, data: null, token };
+    await refreshProfilePopup(profileId);
+  }
+  async function refreshProfilePopup(profileId) {
+    const popup = activeProfilePopup, version = identityVersion;
+    if (popup?.profileId !== profileId || $("#profilePopupRoot")?.dataset.popupRequest !== popup.token) return;
+    const request = Symbol();
+    popup.request = request;
+    const current = () => popup === activeProfilePopup && version === identityVersion && popup.request === request &&
+      $("#profilePopupRoot")?.dataset.popupRequest === popup.token;
     try {
       const query = `userId=${encodeURIComponent(profileId)}${state.profile ? "" : `&guestId=${encodeURIComponent(state.guest.id)}`}`;
       const data = await api(`/api/profile?${query}`);
-      if ($("#profilePopupRoot")?.dataset.popupRequest !== token) return;
-      renderProfilePopup(profileId, data, token);
+      if (!current() || JSON.stringify(popup.data) === JSON.stringify(data)) return;
+      renderProfilePopup(profileId, data, popup.token);
     } catch (error) {
-      const root = $("#profilePopupRoot");
-      if (!root || root.dataset.popupRequest !== token) return;
-      root.className = "profile-popup profile-popup-error";
+      if (!current()) return;
       const status = Number(error?.status) || 0;
+      if (popup.data && ![401, 403, 404].includes(status)) return;
+      const root = $("#profilePopupRoot");
+      popup.data = null;
+      $("#modalTitle").textContent = "Profile";
+      root.className = "profile-popup profile-popup-error";
       const message = String(error?.message || "That profile is not available.");
       const privateView = status === 403 && /private/i.test(message), missingView = status === 404;
       const heading = privateView ? "This profile is private" : status === 403 ? "This profile is not available" : missingView ? "Profile not found" : "We couldn't open this profile";
-      const detail = privateView ? "This person shares their profile with accepted friends only." : missingView ? "This profile is not available. The account may have been removed." : message;
+      const detail = privateView ? "This person limits who can view their profile." : missingView ? "This profile is not available. The account may have been removed." : message;
       const canRetry = status !== 403 && status !== 404;
       root.setAttribute("role", "alert");
       root.innerHTML = `<span class="profile-error-mark" aria-hidden="true">${status === 403 || missingView ? "🔒" : "!"}</span><h3>${esc(heading)}</h3><p>${esc(detail)}</p><div class="profile-actions">${canRetry ? `<button type="button" id="profilePopupRetry" class="secondary-action">Try again</button>` : ""}<button type="button" id="profilePopupClose" class="subtle-button">Close</button></div>`;
@@ -2650,6 +2836,8 @@
           if (errorNode) errorNode.textContent = "That request changed. Refreshing the profile…";
           await refreshProfilePopup(profileId); return;
         }
+        const popup = activeProfilePopup;
+        if (popup) popup.request = null;
         socialActionBusy = true;
         const all = $$("[data-profile-action]");
         for (const item of all) { item.disabled = true; if (item === button) { item.dataset.originalLabel = item.textContent; item.textContent = busyLabel; item.setAttribute("aria-busy", "true"); } }
@@ -2665,6 +2853,7 @@
           return;
         }
         toast(successMessage);
+        if (!popup || popup !== activeProfilePopup || $("#profilePopupRoot")?.dataset.popupRequest !== popup.token) return;
         if (action === "block") { closeModal(); return; }
         if (activeProfilePopup && activeProfilePopup.profileId === profileId && $("#profilePopupRoot")) {
           activeProfilePopup.data = { ...activeProfilePopup.data, friendship: nextFriendship, requestId: "" };
@@ -2749,24 +2938,32 @@
     finally { setAccountBusy(false); }
     if (signedOut) { closeModal(); toast(synced ? "Signed out." : "Signed out. Your conversations are reconnecting."); }
   }
+  function renderMyStatus() {
+    const account = state.profile;
+    const status = !state.connected ? "offline" : account?.privacy?.showOnlineStatus === false ? "hidden" : account?.status || "online";
+    const label = { idle: "Idle", dnd: "Do not disturb", offline: "Connecting…", hidden: "Invisible" }[status] || "Online";
+    $("#profileButtonMeta").textContent = `${account ? "@" + (account.username || "member") : "Guest"} · ${label}`;
+    $("#profileButtonAvatar").dataset.status = status;
+  }
   function updateIdentity() {
     const signedIn = !!state.profile, display = signedIn ? state.profile.name : state.guest.name, emoji = signedIn ? (state.profile.emoji || "✦") : "✦";
     const avatarSrc = signedIn ? state.profile.avatarUrl : "";
     $("#identityHint").textContent = signedIn ? `Signed in as ${display}` : `Chatting as ${state.guest.name}`;
     $("#profileButtonAvatar").innerHTML = avatarHtml({ name: display, emoji, avatarUrl: avatarSrc }, { className: "avatar account-avatar", size: "lg" });
     $("#profileButtonName").textContent = display;
-    $("#profileButtonMeta").textContent = signedIn ? `@${state.profile.username || "member"} · Online` : "Guest · Online";
+    renderMyStatus();
     $("#profileButton").setAttribute("aria-label", signedIn ? `Your account: ${display}` : "Your account");
     const topProfile = $("#topProfile");
     if (topProfile) {
-      topProfile.innerHTML = signedIn ? avatarHtml({ name: display, emoji, avatarUrl: avatarSrc }, { className: "avatar account-avatar", size: "sm" }) : `<svg aria-hidden="true" viewBox="0 0 24 24"><circle cx="12" cy="8" r="3.5"/><path d="M4.5 20a7.5 7.5 0 0 1 15 0"/></svg>`;
+      topProfile.classList.toggle("guest", !signedIn);
+      topProfile.innerHTML = signedIn ? avatarHtml({ name: display, emoji, avatarUrl: avatarSrc }, { className: "avatar account-avatar", size: "sm" }) : "Sign in";
       topProfile.setAttribute("aria-label", signedIn ? `Your account: ${display}` : "Sign in");
       topProfile.setAttribute("title", signedIn ? `${display} · Your account` : "Sign in");
     }
-    $("#discoverAccount").textContent = signedIn ? "Your profile ↗" : "Sign in to your space ↗";
+    $("#discoverAccount").textContent = signedIn ? "Your profile" : "Sign in";
     const adminButton = $("#adminButton");
     if (adminButton) adminButton.classList.toggle("hidden", !(signedIn && state.profile?.isAdmin));
-    $("#discoverIdentity").textContent = signedIn ? `Welcome back, ${display}. Your next conversation is waiting.` : "No introduction needed. Explore as a guest, or sign in to your profile.";
+    $("#discoverIdentity").textContent = signedIn ? `Signed in as ${display}` : "You’re exploring as a guest.";
   }
   const originalTracks = [
     ["neon", "Neon Postcards", "Retro pop · 112 BPM", "neon-postcards.wav"],
@@ -2775,6 +2972,15 @@
     ["orbit", "Slow Orbit", "Ambient pop · 82 BPM", "slow-orbit.wav"]
   ];
   let displayedMusicDetails, displayedMusicPlayer;
+  function setMusicLibrary(open) {
+    const toggle = $("#musicToggle");
+    const insideLibrary = $("#musicLibrary").contains(document.activeElement);
+    $("#musicLibrary").classList.toggle("hidden", !open);
+    toggle.setAttribute("aria-expanded", String(open));
+    toggle.textContent = open ? "Close" : "Share music";
+    if (!open && insideLibrary) toggle.focus({ preventScroll: true });
+    if (state.active === "music" && messageFollow.pinned) scrollToLatest(false);
+  }
   let songDraftVersion = 0, sharingSong = false;
   function updateMusic(track) {
     if (track === undefined || Date.parse(track?.createdAt) < Date.parse(state.music?.createdAt)) return;
@@ -2788,9 +2994,15 @@
       }
     }
     state.music = track;
+    const note = $("#homeNote-music");
+    if (note) {
+      note.textContent = track?.title ? `♫ ${track.title}` : roomNotes.music[3];
+      note.classList.toggle("playing", Boolean(track?.title));
+      note.title = track?.title || "";
+    }
     const details = track
-      ? `<div class="current-track"><span>♫</span><div><b>${esc(track.title)}</b><small>Shared by ${esc(track.submittedBy)}</small></div></div>`
-      : '<div class="no-track">♫ <b>No song has been shared yet.</b><small>Pick an original track below.</small></div>';
+      ? `<div class="current-track"><div><b>${esc(track.title)}</b><small>Shared by ${esc(track.submittedBy)}</small></div></div>`
+      : '<div class="no-track"><b>Start the soundtrack</b><small>Pick a track or share a link.</small></div>';
     if (details !== displayedMusicDetails) {
       $("#musicTrack").innerHTML = details;
       displayedMusicDetails = details;
@@ -2823,6 +3035,7 @@
       const result = await api("/api/music", { method: "POST", body: JSON.stringify({ title, url: new URL(`/media/${file}`, appOrigin).href, guestName: name() }) });
       if (identityVersion !== version) return;
       updateMusic(result.track);
+      setMusicLibrary(false);
       toast(`Shared ${title} in Now Playing.`);
     } catch (error) { if (identityVersion === version) toast(error.message); }
   }
@@ -2839,7 +3052,7 @@
       const result = await api("/api/music", { method: "POST", body: JSON.stringify({ title: title.trim(), url: url.trim(), guestName: name() }) });
       if (identityVersion !== version) return;
       updateMusic(result.track);
-      if (songDraftVersion === draftVersion) form.reset();
+      if (songDraftVersion === draftVersion) { form.reset(); setMusicLibrary(false); }
       toast("Song shared in Now Playing.");
     } catch (error) { if (identityVersion === version) toast(error.message); }
     finally {
@@ -2859,7 +3072,7 @@
       const selected = selectedRoom === item.id;
       const label = state.voiceRoom === item.id ? "In call" : selected ? "Selected" : "";
       const name = item.serverName ? `${item.serverName} / ${item.name}` : item.name;
-      return `<button type="button" class="voice-room-option ${selected ? "selected" : ""}" data-voice-room="${esc(item.id)}" aria-pressed="${selected}"><span aria-hidden="true">${esc(item.emoji || "✦")}</span><b>${esc(name)}</b>${label ? `<small>${label}</small>` : ""}</button>`;
+      return `<button type="button" class="voice-room-option ${selected ? "selected" : ""}" data-voice-room="${esc(item.id)}" aria-pressed="${selected}" data-scene="${artFor(item.id)}"><span aria-hidden="true">${symbol(artFor(item.id),item.emoji || "✦")}</span><b>${esc(name)}</b>${label ? `<small>${label}</small>` : ""}</button>`;
     }).join("");
     if (markup === voiceRoomListMarkup) return;
     const focused = document.activeElement?.dataset?.voiceRoom;
@@ -2872,11 +3085,10 @@
     if (state.voiceSelection !== id && !state.voiceRoom) state.voiceError = "";
     state.voiceSelection = id;
     setView("voice");
-    renderVoice();
   }
   function renderHeader() {
     const current = room(state.active), details = info[state.active] || [current.name, current.topic || "Come in and say hello.", current.emoji || "✦"];
-    const headings = { discover: ["Explore TurboChat", "Find your people. Keep the conversation going.", "✳"], people: ["Your people", "See who’s online and invite friends.", "♧"], voice: ["Voice chat", "Choose a room and join when you’re ready.", "◖"] };
+    const headings = { discover: ["Explore", "TurboChat", "✳"], people: ["Your people", "See who’s online and invite friends.", "♧"], voice: ["Voice chat", "Choose a room and join when you’re ready.", "◖"] };
     let heading;
     if (state.view === "dms") {
       const conv = activeConversation();
@@ -2885,40 +3097,95 @@
         heading = [conv.name, conv.type === "group" ? `Private group · ${(conv.members || []).length} members` : (other?.online ? "Online now" : "Offline"), conv.emoji || "✉"];
       } else heading = ["Direct messages", "Private conversations with your friends.", "✉"];
     } else heading = headings[state.view] || details;
-    $("#channelTitle").textContent = heading[0]; $("#channelSubtitle").textContent = heading[1]; $("#channelGlyph").textContent = heading[2];
+    $("#channelTitle").textContent = heading[0]; $("#channelSubtitle").textContent = heading[1];
+    const icon = state.view === "chat" ? artFor(state.active) : state.view;
+    $("#channelGlyph").innerHTML = symbol(icon, heading[2]);
+    $("#channelGlyph").dataset.scene = icon;
   }
-  function setView(view) {
+  // Keep private room IDs and invite links out of the URL. Only restore destinations
+  // still available to the same identity in this tab.
+  function recordNavigation(replace = false) {
+    if (restoringNavigation || state.loading || !draftsResolved || typeof history.pushState !== "function") return;
+    const view = state.view, list = !!dmListCoversChat();
+    const channel = view === "voice" ? voiceTabRoom() :
+      view === "chat" || (view === "dms" && !list && activeConversation()) ? state.active : "";
+    const previous = history.state?.turboChat;
+    if (previous?.scope === historyScope && previous.view === view && previous.channel === channel && previous.list === list) return;
+    const method = replace || previous?.scope !== historyScope ? "replaceState" : "pushState";
+    try {
+      history[method]({ ...history.state, turboChat: { scope: historyScope, view, channel, list } }, "");
+    } catch { /* Some embedded browsers limit writes to session history. */ }
+  }
+  function restoreNavigation(event) {
+    const route = event.state?.turboChat;
+    if (!route || state.loading || !draftsResolved) return;
+    if ($("#modalRoot").childElementCount) {
+      closeModal();
+      if ($("#modalRoot").childElementCount) { recordNavigation(); return; }
+    }
+    const target = route.scope === historyScope ? allRooms().find(item => item.id === route.channel) : null;
+    restoringNavigation = true;
+    try {
+      if (route.scope !== historyScope) setView("discover");
+      else if (route.view === "voice" && target && target.type !== "conversation") selectVoiceRoom(target.id);
+      else if (route.view === "dms" && route.list) setView("dms", { openList: true });
+      else if (route.view === "dms" && target?.type === "conversation") selectChannel(target.id);
+      else if (route.view === "chat" && target && !["voice", "conversation"].includes(target.type)) selectChannel(target.id);
+      else if (route.view === "people" || route.view === "dms") setView(route.view);
+      else setView("discover");
+    } finally {
+      restoringNavigation = false; recordNavigation(true);
+    }
+  }
+  function setView(view, { openList } = {}) {
     if (!["discover", "chat", "people", "voice", "dms"].includes(view)) return;
     navigationGeneration++;
     const previousView = state.view;
-    if (view === "chat" && activeConversation()) {
+    rememberRoom();
+    if (view === "chat" && isConversationChannel(state.active)) {
+      const roomId = allRooms().some(item => item.id === lastTextRoom && !["voice", "conversation"].includes(item.type)) ? lastTextRoom : "global";
       saveDraft(); clearTyping();
-      state.active = "global"; enterMessageRoom("global"); restoreDraft(); save();
-      if (state.unread.global || state.mentions.global) { delete state.unread.global; delete state.mentions.global; save(); renderRoomList(); }
-      loadChannel("global");
+      state.active = roomId; enterMessageRoom(roomId); restoreDraft(); renderRoomList();
+      loadChannel(roomId);
     }
+    if (previousView !== view) state.voiceMobileOpen = false;
     state.view = view;
-    state.dmListOpen = view === "dms" ? (previousView !== "dms" ? true : state.dmListOpen === true) : false;
-    $(".main-panel").dataset.view = view; save(); syncDMLayout(); renderHeader();
+    state.dmListOpen = view === "dms" && (openList ?? (previousView !== "dms" || state.dmListOpen === true));
+    $(".main-panel").dataset.view = view;
+    for (const button of $$(".sidebar .space-row[data-channel]")) {
+      if (view === "chat" && button.dataset.channel === state.active) button.setAttribute("aria-current", "true");
+      else button.removeAttribute("aria-current");
+    }
+    save(); syncDMLayout(); renderHeader();
     if (view === "dms") {
-      if (state.profile && !activeConversation() && state.social.conversations.length) {
-        const picked = state.social.conversations[0];
-        saveDraft(); state.active = picked.id; enterMessageRoom(picked.id); restoreDraft(); save();
-        loadChannel(picked.id).then(() => { if (state.view === "dms" && state.active === picked.id) markConversationRead(picked.id); });
-      } else if (activeConversation()) markConversationRead(state.active);
+      if (activeConversation()) markConversationRead(state.active);
+      else resumeConversation();
       renderConversations(); refreshSocial({ silent: true });
     }
     if (view === "chat" && (state.unread[state.active] || state.mentions[state.active])) { delete state.unread[state.active]; delete state.mentions[state.active]; save(); renderRoomList(); }
     $("#chatView").classList.toggle("hidden", !["chat", "dms"].includes(view));
     ["discover", "people", "voice"].forEach(name => $(`#${name}View`).classList.toggle("hidden", name !== view));
-    $$('[data-view]').forEach(button => { button.classList.toggle("active", button.dataset.view === view); button.setAttribute("aria-pressed", String(button.dataset.view === view)); });
-    if (view === "voice") renderVoiceRooms();
+    $$('button[data-view]').forEach(button => { button.classList.toggle("active", button.dataset.view === view); button.setAttribute("aria-pressed", String(button.dataset.view === view)); });
+    if (view === "voice") renderVoice();
+    recordNavigation();
     if (["chat", "dms"].includes(view)) { renderMessages(); updateComposer(); }
     updateJumpLatest();
     if (["chat", "dms"].includes(view) && !["chat", "dms"].includes(previousView)) {
       if (messageFollow.pinned) scrollToLatest(false);
       else restoreReadingAnchor(messageFollow.anchor);
     }
+  }
+  function voiceRouteProblem() {
+    for (const pc of voicePeers.values()) {
+      if (pc.connectionState === "connected" || pc.signalingState === "closed") continue;
+      // A remote track can exist even when the browser found no usable route.
+      const sdp = pc.localDescription?.sdp;
+      if (pc.iceGatheringState === "complete" && sdp && !/^a=candidate:/m.test(sdp)) {
+        return "No voice connection on this network. Try another network and reconnect.";
+      }
+      if (pc.__orbitTimedOut || pc.connectionState === "failed") return "Couldn’t reach the other caller. Try reconnecting.";
+    }
+    return "";
   }
   function renderVoice() {
     const joined = Boolean(state.voiceRoom);
@@ -2930,14 +3197,16 @@
     const relayReady = relaySocket && relaySocket.readyState === window.WebSocket?.OPEN;
     const peerAudioReady = [...voicePeers.values()].some(peer => peer.connectionState === "connected");
     const audioReady = joined && (usePolling ? peerAudioReady : relayReady);
+    const routeProblem = joined && usePolling && !peerAudioReady ? voiceRouteProblem() : "";
+    const warning = state.voiceError || routeProblem;
     let audioLabel = "Connecting audio…";
     if (audioReady) audioLabel = "Voice connected";
     else if (usePolling) audioLabel = others ? "Connecting to callers…" : "Waiting for someone";
     if (!state.connected) audioLabel = "Chat reconnecting";
-    else if (state.voiceError) audioLabel = "Voice needs attention";
+    else if (warning) audioLabel = "Voice needs attention";
     const roomRoster = others ? `${others} ${others === 1 ? "person" : "people"} here` : "waiting for someone";
     let status = "Join voice to start talking";
-    if (state.voiceError) status = state.voiceError;
+    if (warning) status = warning;
     else if (state.joiningVoice) status = `Joining ${room(state.joiningVoice).name}…`;
     else if (joined) status = audioReady && state.connected ? `${audioLabel} · ${roomRoster}` : audioLabel;
     else if (!state.connected) status = "Connect to chat first";
@@ -2959,17 +3228,20 @@
     $("#voiceMute").textContent = muteLabel;
     $("#voiceDeafen").textContent = deafenLabel;
     $("#voiceStatus").textContent = status;
-    $("#voiceDot").classList.toggle("active", joined);
+    $("#voiceDot").classList.toggle("active", joined && !warning && state.connected);
     $("#mobileVoiceCount").textContent = state.voiceMembers.length;
     $("#rightPanel").classList.toggle("mobile-open", state.voiceMobileOpen);
     $("#voiceParticipants").innerHTML = participants;
     $("#mobileVoice").setAttribute("aria-expanded", String(state.voiceMobileOpen));
-    $("#mobileVoice").setAttribute("aria-label", state.voiceMobileOpen ? "Hide voice controls" : "Show voice controls");
+    $("#mobileVoice").setAttribute("aria-label", state.voiceMobileOpen ? "Hide members and voice controls" : "Show members and voice controls");
     $("#mobileVoice").classList.toggle("joined", joined);
 
+    $("#voiceArt").dataset.scene = artFor(tabRoom) || "community";
+    $("#voiceTabLabel").textContent = !showTabControls ? "SELECTED ROOM" : warning ? "AUDIO ISSUE" : "IN CALL";
     $("#voiceTabRoomName").textContent = `${room(tabRoom).name} voice`;
     $("#voiceTabStatus").textContent = otherCall ? `You’re in ${room(state.voiceRoom).name}. Leave that call to join this room.` : status;
-    $("#voiceTabDot").classList.toggle("active", showTabControls);
+    $("#voiceTabRetry").classList.toggle("hidden", !showTabControls || !routeProblem || !state.connected);
+    $("#voiceTabDot").classList.toggle("active", showTabControls && !warning && state.connected);
     $("#voiceTabParticipants").innerHTML = (showTabControls && participants) || `<p>${showTabControls ? "Waiting for someone to join." : otherCall ? "Your current call is still open." : "Your call starts when you join."}</p>`;
     $("#voiceTabJoin").textContent = otherCall ? "Leave current call" : joinLabel;
     $("#voiceTabJoin").disabled = unavailable;
@@ -2977,13 +3249,13 @@
     $("#voiceTabDeafen").classList.toggle("hidden", !showTabControls);
     $("#voiceTabMute").textContent = muteLabel;
     $("#voiceTabDeafen").textContent = deafenLabel;
-    $(".voice-wave").classList.toggle("is-active", showTabControls && !state.muted && !state.deafened && !state.voiceError);
+    $(".voice-wave").classList.toggle("is-active", showTabControls && state.connected && !state.muted && !state.deafened && !warning && (!others || audioReady));
 
     $("#voiceDock").classList.toggle("hidden", !joined);
-    $("#voiceDock").classList.toggle("voice-warning", joined && Boolean(state.voiceError || !state.connected));
+    $("#voiceDock").classList.toggle("voice-warning", joined && Boolean(warning || !state.connected));
     $("#voiceDockRoom").textContent = joined ? room(state.voiceRoom).name : "";
     let dockStatus = audioLabel;
-    if (joined && state.connected && !state.voiceError) {
+    if (joined && state.connected && !warning) {
       if (state.deafened) dockStatus = "Deafened";
       else if (state.muted) dockStatus = "Mic muted";
     }
@@ -2995,7 +3267,7 @@
     renderVoiceRooms();
   }
   function voiceSocketUrl() {
-    const base = new URL(API_BASE || location.origin);
+    const base = new URL(appOrigin);
     const url = new URL("/api/voice/audio", base); url.protocol = base.protocol === "https:" ? "wss:" : "ws:";
     url.searchParams.set("room", state.voiceRoom); url.searchParams.set("peerId", state.peerId); url.searchParams.set("guestId", state.guest.id); return url.href;
   }
@@ -3094,7 +3366,18 @@
     attempt.context = null;
     return closeVoiceContext(context);
   }
-  async function joinVoice(origin = "sidebar") {
+  async function retryVoiceConnection() {
+    const selected = state.voiceRoom, version = identityVersion;
+    if (!selected || voiceTabRoom() !== selected || !voiceRouteProblem()) return;
+    const settings = { muted: state.muted, deafened: state.deafened };
+    const generation = voiceConnectionGeneration + 1;
+    await leaveVoice(true);
+    if (voiceConnectionGeneration !== generation || identityVersion !== version || state.voiceRoom ||
+        state.joiningVoice || !state.connected || voiceTabRoom() !== selected || state.view !== "voice") return;
+    state.peerId = crypto.randomUUID();
+    await joinVoice("tab", settings);
+  }
+  async function joinVoice(origin = "sidebar", settings = null) {
     if (state.voiceRoom) return leaveVoice();
     if (voiceJoinAttempt) return;
     if (!state.connected) return toast("Wait for chat to reconnect before joining voice.");
@@ -3128,6 +3411,11 @@
         return;
       }
       mic = attempt.stream;
+      if (settings) {
+        state.muted = settings.muted;
+        state.deafened = settings.deafened;
+        for (const track of mic.getAudioTracks()) track.enabled = !state.muted && !state.deafened;
+      }
       audioContext = attempt.context;
       attempt.stream = null;
       attempt.context = null;
@@ -3137,6 +3425,10 @@
       lastVoiceHeartbeat = Date.now();
       if (usePolling) {
         blockedVoicePeers.clear();
+        if (settings?.muted || settings?.deafened) {
+          await setVoiceDevice();
+          if (!current()) return;
+        }
         await connectToVoiceMembers(state.voiceMembers);
       } else {
         connectVoiceAudio();
@@ -3146,9 +3438,14 @@
       if (voiceJoinAttempt !== attempt) return;
       const cleanup = leaveVoice(true);
       if (version === identityVersion) {
-        state.voiceError = error.message;
+        const messages = {
+          NotAllowedError: "Allow microphone access in your browser, then join again.",
+          NotFoundError: "No microphone found. Connect a microphone, then join again.",
+          NotReadableError: "Your microphone is busy. Close other audio apps and try again."
+        };
+        state.voiceError = messages[error.name] || error.message;
         renderVoice();
-        toast(error.message);
+        toast(state.voiceError);
       }
       await cleanup;
     } finally {
@@ -3182,8 +3479,7 @@
     state.voiceError = "";
     lastVoiceHeartbeat = 0;
     for (const pc of voicePeers.values()) {
-      clearTimeout(pc.__orbitOfferRetry);
-      pc.close();
+      closeVoicePeer(pc);
     }
     voicePeers.clear();
     pendingIce.clear();
@@ -3231,10 +3527,17 @@
     voiceSignalQueues.set(targetId, next);
     try { await next; } finally { if (voiceSignalQueues.get(targetId) === next) voiceSignalQueues.delete(targetId); }
   }
+  function closeVoicePeer(pc) {
+    clearTimeout(pc.__orbitOfferRetry);
+    clearTimeout(pc.__orbitConnectTimer);
+    pc.close();
+  }
   function waitForIceGathering(pc) {
     if (pc.iceGatheringState === "complete") return Promise.resolve();
     return new Promise(resolve => {
-      const timeout = setTimeout(finish, 6000);
+      // Give the initial description a short window for candidates. Any late
+      // ones follow it on the same ordered signaling queue.
+      const timeout = setTimeout(finish, 1200);
       function finish() { clearTimeout(timeout); pc.removeEventListener("icegatheringstatechange", onState); resolve(); }
       function onState() { if (pc.iceGatheringState === "complete") finish(); }
       pc.addEventListener("icegatheringstatechange", onState);
@@ -3247,7 +3550,7 @@
     const liveParticipants = (participants || []).filter(item => !blockedVoicePeers.has(item.peerId));
     const activePeers = new Set(liveParticipants.map(item => item.peerId));
     for (const [peerId, pc] of voicePeers) if (!activePeers.has(peerId)) {
-      clearTimeout(pc.__orbitOfferRetry); pc.close(); voicePeers.delete(peerId); pendingIce.delete(peerId); outputSchedule.delete(peerId);
+      closeVoicePeer(pc); voicePeers.delete(peerId); pendingIce.delete(peerId); outputSchedule.delete(peerId);
       document.querySelector(`[data-peer-audio="${CSS.escape(peerId)}"]`)?.remove();
     }
     state.voiceMembers = liveParticipants; renderVoice();
@@ -3264,7 +3567,7 @@
     }
   }
   function dropVoicePeer(peerId) {
-    const pc = voicePeers.get(peerId); if (pc) { clearTimeout(pc.__orbitOfferRetry); pc.close(); }
+    const pc = voicePeers.get(peerId); if (pc) { closeVoicePeer(pc); }
     voicePeers.delete(peerId); pendingIce.delete(peerId); voiceSignalQueues.delete(peerId); incomingVoiceSignals.delete(peerId); outputSchedule.delete(peerId);
     // A 409 can also mean the other join was lost in a concurrent hosted store write.
     // Retry after the next heartbeat instead of suppressing the peer for a long time.
@@ -3293,6 +3596,19 @@
       }
     }
     if (!current()) return;
+    pc.__orbitConnectTimer = setTimeout(() => {
+      if (!current() || pc.connectionState === "connected") return;
+      pc.__orbitTimedOut = true;
+      renderVoice();
+    }, 20000);
+    pc.onicegatheringstatechange = () => { if (current()) renderVoice(); };
+    pc.onicecandidate = event => {
+      const candidate = event.candidate;
+      if (!current() || !candidate?.candidate || !pc.__orbitSentSDP || pc.__orbitSentSDP.includes(candidate.candidate)) return;
+      sendVoiceSignal(peerId, { candidate }).catch(error => {
+        if (current() && error.status === 409) dropVoicePeer(peerId);
+      });
+    };
     pc.ontrack = event => {
       if (!current()) return;
       let audio = document.querySelector(`[data-peer-audio="${CSS.escape(peerId)}"]`);
@@ -3313,18 +3629,26 @@
     };
     pc.onconnectionstatechange = () => {
       if (!current()) return;
-      const interrupted = "A peer voice connection was interrupted. Rejoin the voice room.";
       if (pc.connectionState === "connected") {
         clearTimeout(pc.__orbitOfferRetry);
-        if (state.voiceError === interrupted) state.voiceError = "";
+        clearTimeout(pc.__orbitConnectTimer);
+        pc.__orbitTimedOut = false;
+      } else if (pc.connectionState === "disconnected") {
+        // Brief Wi-Fi handoffs can recover on their own.
+        clearTimeout(pc.__orbitConnectTimer);
+        pc.__orbitConnectTimer = setTimeout(() => {
+          if (!current() || pc.connectionState !== "disconnected") return;
+          pc.__orbitTimedOut = true;
+          renderVoice();
+        }, 5000);
       }
-      if (["failed", "disconnected"].includes(pc.connectionState)) state.voiceError = interrupted;
       renderVoice();
     };
     if (offerer) {
       const offer = await pc.createOffer(); await pc.setLocalDescription(offer); await waitForIceGathering(pc);
       if (!current()) return;
       const description = pc.localDescription;
+      pc.__orbitSentSDP = description.sdp;
       try { await sendVoiceSignal(peerId, { description }); }
       catch (error) { if (error.status !== 409) throw error; }
       scheduleVoiceOfferRetry(peerId, pc, description);
@@ -3369,6 +3693,7 @@
         await pc.setRemoteDescription(description);
         const answer = await pc.createAnswer(); await pc.setLocalDescription(answer); await waitForIceGathering(pc);
         if (voicePeers.get(event.from) !== pc || pc.signalingState === "closed") return;
+        pc.__orbitSentSDP = pc.localDescription.sdp;
         await sendVoiceSignal(event.from, { description: pc.localDescription });
       } else if (type === "answer") {
         clearTimeout(pc.__orbitOfferRetry);
@@ -3386,14 +3711,36 @@
   }
   function showRules() { modal("A small promise to each other.", "TurboChat works best when everyone gets to be a person here.", `<ul class="rules"><li>Be curious before you judge. People arrive with different stories.</li><li>Make room for quieter voices. A thoughtful reply goes a long way.</li><li>Keep personal information personal. Share only what feels right to you.</li><li>If someone asks you to stop, let the conversation breathe.</li></ul>`); }
   function search() {
-    modal("Find a conversation.", "Search rooms and recent messages. Older history may not be included.", `<input id="searchInput" class="search-input" aria-label="Search rooms and messages" placeholder="Try music, travel, or a message…" autocomplete="off"><div class="search-tabs"><button class="active" data-search-mode="rooms" aria-pressed="true">Rooms</button><button data-search-mode="messages" aria-pressed="false">Messages</button></div><p id="searchStatus" class="search-status" role="status"></p><button id="searchRetry" class="subtle-button search-retry hidden" type="button">Retry unavailable rooms ↻</button><div id="searchResults" class="search-results" aria-live="polite" aria-busy="false"></div>`);
+    modal("Find a conversation", "Search rooms, servers, DMs, or recent messages.", `<input id="searchInput" class="search-input" aria-label="Search rooms and messages" aria-controls="searchResults" placeholder="Type a name or keyword…" autocomplete="off"><div class="search-tabs"><button class="active" data-search-mode="rooms" aria-pressed="true">Rooms</button><button data-search-mode="messages" aria-pressed="false">Messages</button></div><p id="searchStatus" class="search-status" role="status"></p><button id="searchRetry" class="subtle-button search-retry hidden" type="button">Retry unavailable rooms ↻</button><div id="searchResults" class="search-results" aria-live="polite" aria-busy="false"></div>`);
     let mode = "rooms", historyPromise = null, historyRequested = false, loading = false;
     const generation = modalGeneration, version = identityVersion;
     const cache = new Map(Object.entries(state.messages)), loaded = new Set(), failed = new Set();
     const results = $("#searchResults"), input = $("#searchInput"), status = $("#searchStatus"), retry = $("#searchRetry");
     const current = () => input.isConnected && generation === modalGeneration && version === identityVersion;
     const textRooms = () => [...new Map(allRooms().filter(item => item.type !== "voice").map(item => [item.id, item])).values()];
-    const roomResults = term => allRooms().filter(item => [item.name, item.topic, item.serverName, info[item.id] ? item.id : "", info[item.id]?.[1], info[item.id]?.[3]].some(value => String(value || "").toLowerCase().includes(term))).map(item => `<button data-search-room="${esc(item.id)}">${esc(item.emoji || "✦")} ${esc(item.name)}<small>${esc(item.topic || "")}</small></button>`).join("") || `<p class="empty-state">No matching room yet.</p>`;
+    const roomResults = term => {
+      const rank = item => {
+        if (term) return item.name.toLowerCase().startsWith(term) ? 0 : 1;
+        if (state.unread[item.id] || conversationUnreadFor(conversation(item.id))) return 0;
+        if (item.id === state.active) return 1;
+        return state.followingRooms.includes(item.id) ? 2 : 3;
+      };
+      const rooms = allRooms().filter(item => !term || [
+        item.name, item.topic, item.serverName, artFor(item.id), info[item.id]?.[1], info[item.id]?.[3]
+      ].some(value => value?.toLowerCase().includes(term)));
+      rooms.sort((a, b) => rank(a) - rank(b));
+      return rooms.slice(0, term ? 50 : 8).map(item => {
+        const scene = artFor(item.id);
+        const icon = item.type === "conversation" ? "dms" : item.type === "voice" ? "voice" : scene;
+        const detail = item.serverName || roomNotes[scene]?.[3] || item.topic || (item.type === "party" ? "Private party" : "Room");
+        const unread = state.unread[item.id] || conversationUnreadFor(conversation(item.id));
+        return `<button type="button" data-search-room="${esc(item.id)}" data-scene="${scene}">
+          <span class="result-icon" aria-hidden="true">${symbol(icon, item.emoji || "✦")}</span>
+          <span class="result-title"><b>${esc(item.name)}</b><small>${esc(detail)}</small></span>
+          ${unread ? `<span class="result-count">${unread} unread</span>` : symbol("arrow")}
+        </button>`;
+      }).join("") || '<p class="empty-state">No matching rooms or conversations.</p>';
+    };
     const messageResults = term => {
       const words = term.split(/\s+/).filter(Boolean), hits = [], available = new Set(textRooms().map(item => item.id));
       for (const [channel, messages] of cache) {
@@ -3422,7 +3769,6 @@
       results.setAttribute("aria-busy", String(messageSearch && loading));
       retry.classList.toggle("hidden", !messageSearch || loading || !failed.size);
       status.textContent = !messageSearch ? "" : loading ? "Searching recent history… Available matches appear below." : failed.size ? `Couldn’t refresh ${failed.size} ${failed.size === 1 ? "room" : "rooms"}. Showing available messages; retry to complete the search.` : `Searched recent history in ${loaded.size} ${loaded.size === 1 ? "room" : "rooms"}. Showing up to 30 matches.`;
-      if (!term) { showResults(`<p class="empty-state">${mode === "rooms" ? "Choose a room or start typing to search." : "Type at least two characters to search messages."}</p>`); return; }
       if (mode === "rooms") { showResults(roomResults(term)); return; }
       if (term.length < 2) { showResults(`<p class="empty-state">Type at least two characters to search messages.</p>`); return; }
       showResults(messageResults(term));
@@ -3459,6 +3805,19 @@
       $$("[data-search-mode]").forEach(tab => { const selected = tab === button; tab.classList.toggle("active", selected); tab.setAttribute("aria-pressed", String(selected)); }); update();
     });
     retry.onclick = () => { input.focus(); loadHistories(); };
+    input.onkeydown = results.onkeydown = event => {
+      if (event.isComposing || event.altKey || event.metaKey || event.ctrlKey || event.shiftKey) return;
+      const buttons = [...results.querySelectorAll("[data-search-message], [data-search-room]")];
+      if (!buttons.length) return;
+      if (event.target === input && event.key === "Enter") {
+        event.preventDefault(); buttons[0].click(); return;
+      }
+      if (event.key !== "ArrowUp" && event.key !== "ArrowDown") return;
+      event.preventDefault();
+      const index = buttons.indexOf(event.target);
+      const next = index < 0 ? (event.key === "ArrowDown" ? 0 : buttons.length - 1) : index + (event.key === "ArrowDown" ? 1 : -1);
+      (buttons[next] || input).focus();
+    };
     input.oninput = update; input.focus(); update();
   }
   function bind() {
@@ -3486,11 +3845,17 @@
     $("#roomsButton").onclick = $("#phoneRooms").onclick = openRoomDirectory;
     document.addEventListener("click", event => {
       if (state.view === "dms" && state.dmListOpen && !event.target.closest?.("#dmSidebar, #dmListButton, #dmRailButton, #dmPhone")) { state.dmListOpen = false; syncDMLayout(); renderConversations(); }
-      const profileAvatar = event.target.closest?.(".avatar[data-profile-id]");
+      const report = event.target.closest("[data-report]");
+      if (report) return reportDialog(report.dataset.report, report.dataset.targetId);
+      const profileAvatar = event.target.closest?.(".avatar[data-profile-id], .person-card[data-profile-id]");
       if (profileAvatar && !event.target.closest?.(".modal-backdrop")) openProfilePopup(profileAvatar.dataset.profileId);
       const showcaseChoice = event.target.closest("[data-showcase-select]"); if (showcaseChoice) selectShowcase(Number(showcaseChoice.dataset.showcaseSelect));
       if (mentionPicker.open && !event.target.closest?.("[data-mention-choice]") && !event.target.closest?.("#mentionMenu") && !event.target.closest?.("#messageInput")) closeMentionMenu();
       if (event.target.closest("[data-compose]")) { const composeView = activeConversation() ? "dms" : "chat"; if (state.view !== composeView) setView(composeView); $("#messageInput").focus(); }
+      if (event.target.closest("[data-restore-history]") && state.active === "global") return restoreWorldHistory();
+      if (event.target.closest("[data-all-rooms]")) return openRoomDirectory();
+      if (event.target.closest("[data-create-server]")) return createServerModal();
+      if (event.target.closest("[data-browse-servers]")) return discoveryModal();
       if (event.target.closest("[data-search-open]")) search();
       if (event.target.closest("[data-retry-channel]")) state.connected ? loadChannel(state.active) : start();
       const addChannel = event.target.closest("[data-add-channel]"); if (addChannel) addServerChannelModal(addChannel.dataset.addChannel);
@@ -3508,6 +3873,11 @@
       const editChannel = event.target.closest("[data-edit-channel]"); if (editChannel) { const context = serverContextForChannel(editChannel.dataset.editChannel); if (context) return channelSettingsModal(context.server.id, context.channel.id); }
       const moveChannelButton = event.target.closest("[data-move-channel]"); if (moveChannelButton) { const context = serverContextForChannel(moveChannelButton.dataset.moveChannel); if (context) return moveChannel(context.server.id, moveChannelButton.dataset.moveChannel, moveChannelButton.dataset.moveDir); }
       const joinDiscovered = event.target.closest("[data-join-discovered-server]"); if (joinDiscovered) return joinDiscoveredServer(joinDiscovered.dataset.joinDiscoveredServer);
+      if (event.target.closest("[data-find-people]")) return setView("people");
+      if (event.target.closest("[data-explore-rooms]")) {
+        $("#discoverView").scrollTop = 0;
+        return setView("discover");
+      }
       const openAuth = event.target.closest("[data-open-auth]"); if (openAuth) return authModal("login");
       const refreshSocialButton = event.target.closest("[data-refresh-social]"); if (refreshSocialButton) { refreshSocial({ silent: false }); renderConversations(); return; }
       const copyCode = event.target.closest("[data-copy-friend-code]"); if (copyCode) return copyFriendCode();
@@ -3549,14 +3919,29 @@
     $("#followButton").onclick = () => toggleFollow();
     $("#serverSettingsButton").onclick = () => { const context = serverContextForChannel(state.active); if (context && isServerOwner(context.server)) serverSettingsModal(context.server.id); };
     $("#conversationSettingsButton").onclick = () => { if (activeConversation()) conversationSettingsModal(state.active); };
-    $("#dmSidebarClose").onclick = () => { state.dmListOpen = false; syncDMLayout(); renderConversations(); };
-    $("#dmListButton").onclick = () => { state.dmListOpen = !state.dmListOpen; syncDMLayout(); renderConversations(); if (state.dmListOpen) $("#dmSidebarClose")?.focus?.(); };
+    $("#dmSidebarClose").onclick = () => { showDMList(false); $("#dmListButton").focus(); };
+    $("#dmListButton").onclick = () => { showDMList(!state.dmListOpen); if (state.dmListOpen) $("#dmSidebarClose").focus(); };
     $("#manageParty").onclick = partyDeletionModal;
     $("#partyInvite").onclick = inviteCurrentParty;
     $("#retryConnection").onclick = start;
     $("#showcasePrevious").onclick = () => selectShowcase(showcaseIndex - 1);
     $("#showcaseNext").onclick = () => selectShowcase(showcaseIndex + 1);
-    $("#roomShowcase").onkeydown = showcaseKeydown;
+    const showcase = $("#roomShowcase");
+    showcase.onkeydown = showcaseKeydown;
+    let previewTouch = null;
+    showcase.onpointerdown = event => {
+      previewTouch = event.pointerType === "touch" && event.isPrimary && !event.target.closest("button")
+        ? { x: event.clientX, y: event.clientY, id: event.pointerId } : null;
+    };
+    showcase.onpointercancel = () => { previewTouch = null; };
+    showcase.onpointerup = event => {
+      const start = previewTouch;
+      previewTouch = null;
+      if (!start || event.pointerId !== start.id) return;
+      const dx = event.clientX - start.x, dy = event.clientY - start.y;
+      if (Math.abs(dx) > Math.max(48, Math.abs(dy) * 1.5)) selectShowcase(showcaseIndex + (dx < 0 ? 1 : -1));
+    };
+    renderHomeRooms();
     renderShowcase();
     $("#discoverAccount").onclick = () => state.profile ? profileModal() : authModal();
     $("#helpButton").onclick = $("#peopleRules").onclick = showRules; $("#profileButton").onclick = $("#topProfile").onclick = () => state.profile ? profileModal() : authModal();
@@ -3574,23 +3959,39 @@
       if (e.key === "Enter" && !e.shiftKey && !e.isComposing && e.keyCode !== 229) { e.preventDefault(); clearTimeout(typingTimer); clearTimeout(typingStopTimer); sendTyping(false); sendMessage(e.currentTarget.value); }
     };
     window.addEventListener("resize", updateComposer);
+    window.addEventListener("popstate", restoreNavigation);
     document.addEventListener("visibilitychange", () => { if (!document.hidden) { hiddenPollAt = 0; pollUpdates(); } });
     $("#emojiButton").onclick = () => emojiPicker();
+    $("#musicToggle").onclick = () => setMusicLibrary($("#musicToggle").getAttribute("aria-expanded") !== "true");
     $("#musicForm").onsubmit = shareMusic;
     $("#musicForm").oninput = () => { songDraftVersion++; };
-    const trackCards = originalTracks.map(([id, title, mood]) => `<button type="button" data-track="${id}" class="track-card"><span aria-hidden="true">♫</span><b>${title}</b><small>${mood}</small><i>Share</i></button>`).join("");
-    $("#musicPlayback").innerHTML = `<div id="musicTrack" role="status"></div><div id="musicPlayer"></div><div class="originals"><div class="originals-title"><b>TurboChat Originals</b><small>Made for this room</small></div><div class="track-grid">${trackCards}</div></div>`;
+    const trackCards = originalTracks.map(([id, title, mood]) => `<button type="button" data-track="${id}" class="track-card" aria-label="Share ${title}"><span aria-hidden="true">${symbol("music")}</span><b>${title}</b><small>${mood}</small><i>Share</i></button>`).join("");
+    $("#musicPlayback").innerHTML = `<div class="originals"><div class="originals-title"><b>TurboChat Originals</b><small>Share a track with everyone here</small></div><div class="track-grid">${trackCards}</div></div>`;
     $("#memberSearch").oninput = e => renderMembers(e.target.value.toLowerCase());
+    $("#peopleFilter").oninput = renderPeople;
     $("#voiceToggle").onclick = () => joinVoice();
     $("#voiceTabJoin").onclick = () => joinVoice("tab");
+    $("#voiceTabRetry").onclick = retryVoiceConnection;
     $("#voiceMute").onclick = $("#voiceTabMute").onclick = $("#voiceDockMute").onclick = () => { state.muted = !state.muted; return setVoiceDevice(); };
     $("#voiceDeafen").onclick = $("#voiceTabDeafen").onclick = () => { state.deafened = !state.deafened; return setVoiceDevice(); };
-    $("#mobileVoice").onclick = () => { state.voiceMobileOpen = !state.voiceMobileOpen; renderVoice(); };
+    $("#mobileVoice").onclick = () => {
+      state.voiceMobileOpen = !state.voiceMobileOpen; renderVoice();
+      if (state.voiceMobileOpen) $("#closeMembers").focus({ preventScroll: true });
+    };
+    $("#closeMembers").onclick = () => {
+      state.voiceMobileOpen = false; renderVoice(); $("#mobileVoice").focus({ preventScroll: true });
+    };
+    document.addEventListener("pointerdown", event => {
+      if (state.voiceMobileOpen && !event.target.closest("#rightPanel, #mobileVoice, #modalRoot")) {
+        state.voiceMobileOpen = false; renderVoice();
+      }
+    });
     $("#voiceDockOpen").onclick = () => selectVoiceRoom(state.voiceRoom);
     $("#voiceDockLeave").onclick = () => leaveVoice();
     bindServerChannelDrag();
-    $$("[data-view]").forEach(button => button.onclick = () => {
-      if (button.dataset.view === "dms" && state.view === "dms") { state.dmListOpen = true; syncDMLayout(); renderConversations(); return; }
+    $$("button[data-view]").forEach(button => button.onclick = () => {
+      if (button.dataset.view === "discover") $("#discoverView").scrollTop = 0;
+      if (button.dataset.view === "dms" && state.view === "dms") { showDMList(true); return; }
       setView(button.dataset.view);
     });
     document.addEventListener("keydown", e => {
@@ -3598,13 +3999,14 @@
       if (e.isComposing) return;
       const avatarTarget = e.target?.closest?.(".avatar[data-profile-id]");
       if (avatarTarget && (e.key === "Enter" || e.key === " ") && !avatarTarget.closest?.(".modal-backdrop")) { e.preventDefault(); openProfilePopup(avatarTarget.dataset.profileId); return; }
-      if (e.key === "Escape" && !$(".modal") && state.view === "dms" && state.dmListOpen) { e.preventDefault(); state.dmListOpen = false; syncDMLayout(); renderConversations(); $("#dmListButton")?.focus?.(); return; }
+      if (e.key === "Escape" && !$(".modal") && state.view === "dms" && state.dmListOpen) { e.preventDefault(); showDMList(false); $("#dmListButton")?.focus?.(); return; }
+      if (e.key === "Escape" && !$(".modal") && state.voiceMobileOpen) { e.preventDefault?.(); $("#closeMembers").onclick(); return; }
       if (e.key === "Escape" && draftsResolved && !$(".modal") && replyDrafts[state.active]) { e.preventDefault(); cancelReply(); return; }
       if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "k") { e.preventDefault(); if (!$(".modal")) search(); }
       if (e.key === "Escape") { closeModal(); state.voiceMobileOpen = false; renderVoice(); }
       if (e.key === "Tab" && $(".modal")) { const controls = $$(".modal button:not([disabled]), .modal input:not([disabled]), .modal select:not([disabled]), .modal textarea:not([disabled]), .modal a[href]").filter(item => item.getClientRects().length); const first = controls[0], last = controls.at(-1); if (e.shiftKey && document.activeElement === first) { e.preventDefault(); last?.focus(); } else if (!e.shiftKey && document.activeElement === last) { e.preventDefault(); first?.focus(); } }
     });
-    window.addEventListener("pagehide", () => { if (state.voiceRoom) navigator.sendBeacon(`${API_BASE}/api/voice/leave`, new Blob([JSON.stringify({ room: state.voiceRoom, peerId: state.peerId, guestId: state.guest.id })], { type: "application/json" })); relaySocket?.close(); micProcessor?.disconnect(); micSource?.disconnect(); mic?.getTracks().forEach(track => track.stop()); audioContext?.close(); state.stream?.close(); });
+    window.addEventListener("pagehide", () => { if (state.voiceRoom) navigator.sendBeacon(`/api/voice/leave`, new Blob([JSON.stringify({ room: state.voiceRoom, peerId: state.peerId, guestId: state.guest.id })], { type: "application/json" })); relaySocket?.close(); micProcessor?.disconnect(); micSource?.disconnect(); mic?.getTracks().forEach(track => track.stop()); audioContext?.close(); state.stream?.close(); });
     syncDMLayout(); renderConversations();
   }
   async function start() {

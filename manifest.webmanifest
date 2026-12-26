@@ -7,8 +7,8 @@
   "start_url": "/",
   "scope": "/",
   "display": "standalone",
-  "background_color": "#0b0d1c",
-  "theme_color": "#10142b",
+  "background_color": "#101017",
+  "theme_color": "#101017",
   "icons": [
     {
       "src": "assets/turbochat-icon.svg",

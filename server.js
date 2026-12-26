@@ -8,6 +8,7 @@ const { promisify } = require("node:util");
 const manage = require("./lib/server-manage.cjs");
 const social = require("./lib/social.cjs");
 const profile = require("./lib/profile.cjs");
+const moderation = require("./lib/moderation.cjs");
 const scrypt = promisify(crypto.scrypt);
 const root = __dirname;
 const dataDir = process.env.ORBIT_DATA_DIR || path.join(root, "data");
@@ -15,7 +16,6 @@ const dataFile = path.join(dataDir, "orbit.json");
 const deletionFile = path.join(dataDir, "deletions.json");
 const imageDir = path.join(dataDir, "profile-images");
 const port = Number(process.env.PORT || 3001);
-const memberBaseline = 1428;
 const memberGoal = 1500;
 const online = new Map();
 const presenceEntries = new Map();
@@ -65,7 +65,7 @@ const text = (value, max = 200) => typeof value === "string" ? value.trim().slic
 const reservedKeys = new Set(Object.getOwnPropertyNames(Object.prototype));
 // Keep user-supplied keys from resolving to inherited Object.prototype members such as __proto__ or toString.
 const safeId = value => typeof value === "string" && /^[\w-]{1,100}$/.test(value) && !reservedKeys.has(value) ? value : "";
-const registeredCount = () => memberBaseline + store.users.length;
+const registeredCount = () => store.users.length;
 function persist() {
   fs.mkdirSync(dataDir, { recursive: true });
   const tmp = `${dataFile}.${process.pid}.tmp`;
@@ -182,7 +182,7 @@ function safeUser(user) {
   if (!user) return null;
   profile.ensureProfile(user);
   const view = profile.publicProfile(user, { isSelf: true, online: isOnlineKey(`user-${user.id}`) });
-  return { id: user.id, email: user.email, ...view };
+  return { id: user.id, email: user.email, ...view, isAdmin: isAdminUser(user) };
 }
 function isAdminUser(user, req) {
   const token = process.env.TURBOCHAT_ADMIN_TOKEN;
@@ -490,8 +490,15 @@ function live(req, res, url) {
   });
 }
 async function readBody(req, maxBytes = profile.PROFILE_LIMITS.ordinaryBodyBytes) {
-  let raw = "";
-  for await (const chunk of req) { raw += chunk; if (raw.length > maxBytes) throw Object.assign(new Error("Request body is too large."), { status: 413 }); }
+  const chunks = [];
+  let bytes = 0;
+  for await (const chunk of req) {
+    bytes += chunk.byteLength;
+    if (bytes > maxBytes) throw Object.assign(new Error("Request body is too large."), { status: 413 });
+    chunks.push(chunk);
+  }
+  // Decode once so a multibyte character spanning two chunks survives intact.
+  const raw = Buffer.concat(chunks, bytes).toString("utf8");
   try {
     const data = JSON.parse(raw || "{}");
     if (!data || typeof data !== "object" || Array.isArray(data)) throw new Error("Expected a JSON object.");
@@ -501,7 +508,7 @@ async function readBody(req, maxBytes = profile.PROFILE_LIMITS.ordinaryBodyBytes
 function cookieHeader(token, req) { return `orbit_session=${encodeURIComponent(token)}; HttpOnly; SameSite=Lax; Path=/; Max-Age=2592000${req.socket.encrypted || process.env.COOKIE_SECURE === "true" ? "; Secure" : ""}`; }
 const assetCache = new Map();
 const compressible = new Set([".html", ".css", ".js", ".svg", ".webmanifest"]);
-const mime = { ".html": "text/html; charset=utf-8", ".css": "text/css; charset=utf-8", ".js": "text/javascript; charset=utf-8", ".svg": "image/svg+xml", ".png": "image/png", ".jpg": "image/jpeg", ".wav": "audio/wav", ".ico": "image/x-icon", ".webmanifest": "application/manifest+json; charset=utf-8" };
+const mime = { ".html": "text/html; charset=utf-8", ".css": "text/css; charset=utf-8", ".js": "text/javascript; charset=utf-8", ".svg": "image/svg+xml", ".png": "image/png", ".webp": "image/webp", ".woff2": "font/woff2", ".txt": "text/plain; charset=utf-8", ".jpg": "image/jpeg", ".wav": "audio/wav", ".ico": "image/x-icon", ".webmanifest": "application/manifest+json; charset=utf-8" };
 const server = http.createServer(async (req, res) => {
   res.setHeader("X-Content-Type-Options", "nosniff");
   res.setHeader("Referrer-Policy", "strict-origin-when-cross-origin");
@@ -575,7 +582,7 @@ const server = http.createServer(async (req, res) => {
       const who = identity(req, { guestId: url.searchParams.get("guestId") });
       const channel = safeId(url.searchParams.get("channel")) || "global";
       if (!canReadChannel(channel, who)) return sendJson(res, 403, { error: "Join this server from its invite link first." });
-      return sendJson(res, 200, { messages: (store.messages[channel] || []).slice(-250).map(item => publicMessage(item, who, channel)), rooms: store.rooms.map(item => publicParty(item, who)), parties: store.parties.filter(item => roomMember(item, who)).map(item => publicParty(item, who)), servers: (store.servers || []).filter(item => roomMember(item, who)).map(item => publicServer(item, who)), serverTemplates: manage.templateSummaries(), discoveryCategories: [...manage.DISCOVERY_CATEGORIES], music: store.music, members: publicMembers(who), registeredCount: registeredCount(), memberGoal, features: { messageReplies: true, messageDeliveryIds: true, messageEdit: true, safeSelfCleanup: true, serverManagement: true }, eventSeq: nextEventSeq });
+      return sendJson(res, 200, { messages: (store.messages[channel] || []).slice(-250).map(item => publicMessage(item, who, channel)), rooms: store.rooms.map(item => publicParty(item, who)), parties: store.parties.filter(item => roomMember(item, who)).map(item => publicParty(item, who)), servers: (store.servers || []).filter(item => roomMember(item, who)).map(item => publicServer(item, who)), serverTemplates: manage.templateSummaries(), discoveryCategories: [...manage.DISCOVERY_CATEGORIES], music: store.music, members: publicMembers(who), registeredCount: registeredCount(), memberGoal, features: { transport: "sse", messageReplies: true, messageDeliveryIds: true, messageEdit: true, safeSelfCleanup: true, serverManagement: true }, eventSeq: nextEventSeq });
     }
     if (req.method === "GET" && url.pathname === "/api/messages") {
       const channel = safeId(url.searchParams.get("channel")) || "global", who = identity(req, { guestId: url.searchParams.get("guestId") });
@@ -1260,36 +1267,20 @@ const server = http.createServer(async (req, res) => {
       broadcast({ type: "profile", profileId: publicId, name: target.name, displayName: target.displayName || target.name, emoji: target.emoji || "✦", avatarUrl: target.avatarUrl || "" });
       return sendJson(res, 200, { ok: true, user: { id: publicId, trustedBadges: [...(target.trustedBadges || [])] } });
     }
-        if (req.method === "POST" && url.pathname === "/api/reports") {
-      const user = userFor(req);
+    if (req.method === "POST" && url.pathname === "/api/reports") {
+      const data = await readBody(req), user = userFor(req);
       if (!user) return sendJson(res, 401, { error: "Sign in before reporting." });
-      const data = await readBody(req);
-      const targetType = String(data.targetType || "").trim();
-      const targetId = safeId(data.targetId) || text(data.targetId, 120);
-      const category = String(data.category || "").trim().toLowerCase();
-      const allowedTypes = new Set(["message", "account", "server"]);
-      const allowedCategories = new Set(["spam", "harassment", "impersonation", "inappropriate", "scam", "abuse", "other"]);
-      if (!allowedTypes.has(targetType)) return sendJson(res, 400, { error: "Choose a valid report target." });
-      if (!allowedCategories.has(category)) return sendJson(res, 400, { error: "Choose a valid report category." });
-      const details = text(data.details, 500);
-      store.reports ||= [];
-      const report = { id: crypto.randomUUID(), targetType, targetId, category, details, status: "open", createdAt: new Date().toISOString(), reporterKey: `user-${user.id}`, reporterLabel: "Anonymous reporter", notes: [] };
-      if (targetType === "message") {
-        for (const channel of Object.keys(store.messages || {})) {
-          const msg = (store.messages[channel] || []).find(item => item.id === targetId);
-          if (msg) { report.evidence = text(msg.text, 500); report.channel = channel; break; }
-        }
-      } else if (targetType === "account") {
-        const targetUser = (store.users || []).find(item => publicMemberId(`user-${item.id}`) === targetId || item.id === targetId);
-        if (targetUser) { profile.ensureProfile(targetUser); report.evidence = `${targetUser.name} (${targetUser.username})`; }
-      } else if (targetType === "server") {
-        const server = (store.servers || []).find(item => item.id === targetId);
-        if (server) report.evidence = `${server.name} (${server.id})`;
-      }
-      store.reports.unshift(report);
-      store.reports = store.reports.slice(0, 1000);
+      const entry = rateWindow(`report:${user.id}`, 10 * 60 * 1000, 20);
+      if (rejectWhenLimited(res, entry)) return;
+      entry.count++;
+      const who = `user-${user.id}`;
+      const result = await moderation.createReport(store, data, {
+        who, publicId: publicMemberId, validId: safeId, canRead: channel => canReadChannel(channel, who),
+        readHistory: channel => store.messages[channel] || []
+      });
+      if (result.error) return sendJson(res, result.status, { error: result.error });
       persist();
-      return sendJson(res, 201, { ok: true, report: { id: report.id, status: report.status } });
+      return sendJson(res, 201, { ok: true, report: result.report });
     }
     if (req.method === "GET" && url.pathname === "/api/admin/overview") {
       const admin = userFor(req);
@@ -1334,7 +1325,7 @@ const server = http.createServer(async (req, res) => {
       const targetKey = accountKeyFromPublicId(publicId);
       const target = targetKey ? store.users.find(item => `user-${item.id}` === targetKey) : null;
       if (!target) return sendJson(res, 404, { error: "Account not found." });
-      if (admin && publicId === publicMemberId(`user-${admin.id}`) && (data.action === "suspend" || data.action === "warn")) return sendJson(res, 403, { error: "You cannot moderate your own account." });
+      if (admin && publicId === publicMemberId(`user-${admin.id}`)) return sendJson(res, 403, { error: "You cannot moderate your own account." });
       profile.ensureProfile(target);
       const action = String(data.action || "").trim();
       const reason = text(data.reason, 300);
@@ -1344,7 +1335,8 @@ const server = http.createServer(async (req, res) => {
         target.warnings = target.warnings.slice(-50);
         auditAdmin(admin, "warn-user", "user", publicId, reason);
       } else if (action === "suspend") {
-        const until = data.until ? new Date(data.until).toISOString() : new Date(Date.now() + 24 * 60 * 60 * 1000).toISOString();
+        const until = moderation.suspensionEnd(data.until);
+        if (!until) return sendJson(res, 400, { error: "Choose a future suspension end date." });
         target.suspension = { reason: reason || "Suspended by administrator.", until, by: admin?.id || "token", createdAt: new Date().toISOString() };
         auditAdmin(admin, "suspend-user", "user", publicId, `${reason} until ${until}`);
       } else if (action === "unsuspend" || action === "lift-suspension") {
@@ -1370,17 +1362,8 @@ const server = http.createServer(async (req, res) => {
       const data = await readBody(req);
       const report = (store.reports || []).find(item => item.id === safeId(data.reportId));
       if (!report) return sendJson(res, 404, { error: "Report not found." });
-      const action = String(data.action || data.decision || "").toLowerCase().trim();
-      if (action === "resolve") report.status = "resolved";
-      else if (action === "dismiss") report.status = "dismissed";
-      else if (action === "note") report.status = report.status || "open";
-      else return sendJson(res, 400, { error: "Choose a valid report action." });
-      report.decision = text(data.decision || action, 120);
-      report.notes ||= [];
-      if (data.notes) report.notes.push({ text: text(data.notes, 500), by: admin?.id || "token", createdAt: new Date().toISOString() });
-      report.reviewer = admin?.id || "token";
-      report.resolvedAt = new Date().toISOString();
-      auditAdmin(admin, `report-${report.status}`, "report", report.id, report.decision);
+      const error = moderation.reviewReport(report, data, admin, auditAdmin);
+      if (error) return sendJson(res, 400, { error });
       persist();
       return sendJson(res, 200, { ok: true, report: { id: report.id, status: report.status } });
     }

@@ -121,3 +121,94 @@ test("Vercel function reports missing storage clearly and serves the API when Re
     }
   }
 });
+
+test("batched Redis reads preserve JSON, text, missing values, order and the configured prefix", async () => {
+  const redis = await createFakeUpstash();
+  try {
+    const store = createRedisStore({ ...redis, prefix: "batch:" });
+    await store.setJSON("one", { name: "Mira" });
+    await store.setJSON("two", { name: "River" });
+    assert.deepEqual(await store.getMany([], { type: "json" }), []);
+    assert.deepEqual(await store.getMany(["two", "missing", "one", "two"], { type: "json" }), [
+      { name: "River" }, null, { name: "Mira" }, { name: "River" }
+    ]);
+    assert.deepEqual(await store.getMany(["one"]), ['{"name":"Mira"}']);
+    assert.equal(redis.counts.get("MGET"), 2);
+    const many = await store.getMany(Array.from({ length: 513 }, () => "one"));
+    assert.equal(many.length, 513);
+    assert.equal(redis.counts.get("MGET"), 5);
+    const bad = createRedisStore({ ...redis, fetchImpl: async () => Response.json({ result: [] }) });
+    await assert.rejects(bad.getMany(["one"]), /multi-key response/);
+  } finally { await redis.close(); }
+});
+
+test("parallel hosted sends keep every event and presence, conflicting delivery retries reject the second body", async () => {
+  const redis = await createFakeUpstash();
+  try {
+    const store = () => createRedisStore({ ...redis, prefix: "parallel:" });
+    // Different module instances have independent memory maps, matching
+    // separate function workers that coordinate exclusively through Redis.
+    const handlers = await Promise.all(Array.from({ length: 3 }, async (_, i) => {
+      const worker = await import(`../lib/hosted-api.mjs?worker=${i}`);
+      return worker.createApiHandler(store);
+    }));
+    const read = async path => (await handlers[0](new Request("https://orbit.test/api/" + path))).json();
+    const send = (n, text) => post(handlers[n % handlers.length], "/api/messages", {
+      text, channel: "global", guestId: "speaker", clientMessageId: "message-" + n
+    });
+    await read("health");
+    const tasks = Array.from({ length: 8 }, (_, n) => send(n, "Text " + n));
+    const sent = await Promise.all(tasks);
+    assert.ok(sent.every(response => response.status === 201));
+    const result = await read("updates?guestId=reader");
+    const deliveries = result.events.filter(e => e.type === "message");
+    assert.equal(new Set(deliveries.map(e => e.seq)).size, 8, "no duplicate event cursors across hosts");
+    assert.equal(new Set(deliveries.map(e => e.message.text)).size, 8);
+    const history = await read("messages?channel=global&guestId=reader");
+    assert.equal(history.messages.length, 8);
+    const conflict = await Promise.all(["A", "B"].map((text, index) => post(handlers[index], "/api/messages", {
+      text, channel: "global", guestId: "speaker", clientMessageId: "simultaneous"
+    })));
+    assert.deepEqual(conflict.map(r => r.status).sort(), [201, 409]);
+    const presence = await Promise.all(Array.from({ length: 6 }, (_, index) =>
+      post(handlers[index % 3], "/api/presence", { guestName: "Guest " + index, guestId: "person-" + index })));
+    assert.ok(presence.every(response => response.ok));
+    const db = await store().get("state", { type: "json" });
+    assert.equal(Object.keys(db.presence).length, 6);
+    assert.equal([...redis.records.keys()].some(k => k.includes("locks/")), false);
+  } finally { await redis.close(); }
+});
+
+test("stale Redis writers cannot overwrite a new owner's state after the write lease expires", async () => {
+  const redis = await createFakeUpstash();
+  try {
+    const store = createRedisStore({ ...redis, prefix: "lease:" });
+    const first = await store.acquireLock("state-write", 1000);
+    await store.setJSONIfLocked(first, "state", { version: 1 });
+    redis.advance(1200);
+    const second = await store.acquireLock("state-write", 1000);
+    await store.setJSONIfLocked(second, "state", { version: 2 });
+    await assert.rejects(store.setJSONIfLocked(first, "state", { version: 0 }), { status: 503 });
+    assert.equal(await store.releaseLock(first), false);
+    assert.deepEqual(await store.get("state", { type: "json" }), { version: 2 });
+    assert.equal(await store.releaseLock(second), true);
+  } finally { await redis.close(); }
+});
+
+test("quiet guest polls batch account tombstones and keep deleted accounts out of the roster", async () => {
+  const redis = await createFakeUpstash();
+  try {
+    const store = createRedisStore({ ...redis, prefix: "quiet:" });
+    const handler = createApiHandler(() => store);
+    const users = Array.from({ length: 100 }, (_, i) => ({ id: "account" + i, name: "User " + i, username: "member" + i }));
+    await store.setJSON("state", { users, presence: {}, events: [] });
+    const get = async () => (await handler(new Request("https://orbit.test/api/updates?guestId=viewer"))).json();
+    await get();
+    await store.set("auth/deleted-users/account2", "yes");
+    redis.counts.clear();
+    const snapshot = await get();
+    assert.equal(snapshot.registeredCount, 99);
+    assert.equal(redis.counts.get("MGET"), 1);
+    assert.equal(redis.counts.get("GET"), 1);
+  } finally { await redis.close(); }
+});

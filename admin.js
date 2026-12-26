@@ -1,6 +1,8 @@
 (() => {
-  const API_BASE = "";
-  let adminToken = sessionStorage.getItem("turbochat_admin_token") || "";
+  "use strict";
+  // Clear old dashboard credentials once. Access now follows the signed-in account.
+  try { sessionStorage.removeItem("turbochat_admin_token"); } catch { /* Storage may be disabled. */ }
+  const filters = { userQuery: "", userStatus: "", badgeQuery: "", reportStatus: "", reportCategory: "" };
   let currentUser = null;
   let currentSection = "overview";
   const $ = id => document.getElementById(id);
@@ -14,46 +16,34 @@
   }
   async function api(path, options = {}) {
     const headers = { "Content-Type": "application/json", ...(options.headers || {}) };
-    if (adminToken) headers["X-Admin-Token"] = adminToken;
-    const response = await fetch(`${API_BASE}${path}`, { ...options, credentials: "include", headers });
+    const response = await fetch(path, { ...options, credentials: "same-origin", headers, cache: "no-store" });
     let data = {};
     try { data = await response.json(); } catch {}
+    if ([401, 403].includes(response.status) && !options.method && currentUser) denyAccess();
     if (!response.ok) throw new Error(data.error || `Request failed (${response.status}).`);
     return data;
   }
-  function modal(html) {
-    const root = $("adminModalRoot");
-    root.innerHTML = `<div class="admin-modal" role="dialog" aria-modal="true"><div class="admin-modal-card">${html}</div></div>`;
-    root.querySelector(".admin-modal").addEventListener("click", event => {
-      if (event.target.classList.contains("admin-modal")) root.innerHTML = "";
-    });
+  function denyAccess() {
+    currentUser = null;
+    $("adminDialog").close();
+    document.querySelector(".admin-nav").hidden = true;
+    $("adminPage").hidden = true;
+    $("adminSignOut").hidden = true;
+    $("adminTitle").textContent = "Administration";
+    $("adminStatus").textContent = "";
+    $("adminContent").innerHTML = `<div class="admin-card"><h2>Administrator access required</h2>
+      <p>Sign in to TurboChat with an administrator account to open this dashboard.</p>
+      <a class="admin-button" href="./">Return to TurboChat</a></div>`;
   }
-  function closeModal() { $("adminModalRoot").innerHTML = ""; }
   async function checkAccess() {
     try {
       const me = await api("/api/me");
+      if (!me.isAdmin || !me.user) { denyAccess(); return false; }
       currentUser = me.user;
-      if (!me.isAdmin) {
-        $("adminStatus").textContent = "Access denied.";
-        $("adminContent").innerHTML = `
-          <div class="admin-card">
-            <h3>Administrator access required</h3>
-            <p>Enter an admin token to continue.</p>
-            <div class="admin-toolbar">
-              <input id="adminTokenInput" class="admin-input" type="password" placeholder="Admin token">
-              <button class="admin-button" id="adminTokenSave">Use token</button>
-            </div>
-          </div>`;
-        const save = $("adminTokenSave");
-        if (save) save.onclick = () => {
-          const value = $("adminTokenInput").value.trim();
-          if (!value) return;
-          sessionStorage.setItem("turbochat_admin_token", value);
-          window.location.reload();
-        };
-        return false;
-      }
-      $("adminStatus").textContent = currentUser ? `Signed in as ${currentUser.name}${adminToken ? " (token mode)" : ""}` : "Administrator token accepted.";
+      document.querySelector(".admin-nav").hidden = false;
+      $("adminPage").hidden = false;
+      $("adminSignOut").hidden = false;
+      $("adminStatus").textContent = `Signed in as ${currentUser.name}`;
       return true;
     } catch (error) {
       $("adminStatus").textContent = "Access check failed.";
@@ -61,8 +51,42 @@
       return false;
     }
   }
+
+  function confirmChange({ title, subject, submit, fields = "", endpoint, values, success }) {
+    const dialog = $("adminDialog");
+    dialog.innerHTML = `<form class="admin-modal-card">
+      <h2 id="actionTitle">${esc(title)}</h2><p>${esc(subject)}</p>${fields}
+      <div role="alert" class="admin-error"></div>
+      <div class="admin-toolbar"><button class="admin-button secondary" type="button" autofocus>Cancel</button>
+        <button class="admin-button" type="submit">${esc(submit)}</button></div>
+      </form>`;
+    const form = dialog.querySelector("form"), cancel = form.querySelector('[type="button"]'), save = form.querySelector('[type="submit"]');
+    cancel.onclick = () => dialog.close();
+    dialog.oncancel = e => { if (save.disabled) e.preventDefault(); };
+    dialog.onclick = e => { if (e.target === dialog && !save.disabled) dialog.close(); };
+    form.onsubmit = async e => {
+      e.preventDefault();
+      if (!dialog.open || save.disabled) return;
+      const alert = form.querySelector('[role="alert"]');
+      alert.textContent = "";
+      save.disabled = cancel.disabled = true;
+      try {
+        const body = values(Object.fromEntries(new FormData(form)));
+        await api("/api/admin/" + endpoint, { method: "POST", body: JSON.stringify(body) });
+        dialog.close();
+        toast(success);
+        renderSection();
+      } catch (error) {
+        save.disabled = cancel.disabled = false;
+        alert.textContent = error.message;
+      }
+    };
+    dialog.showModal();
+  }
   function setSection(section) {
+    if (!currentUser) return;
     currentSection = section;
+    $("adminPage").value = section;
     document.querySelectorAll(".admin-nav-item").forEach(btn => btn.classList.toggle("active", btn.dataset.section === section));
     const titles = { overview: "Dashboard overview", users: "User management", badges: "Trusted badge management", servers: "Server overview", reports: "Moderation reports", health: "System health", storage: "Storage statistics", audit: "Administrative audit logs", settings: "Administrative settings" };
     $("adminTitle").textContent = titles[section] || "Administration";
@@ -70,8 +94,12 @@
   }
   function skeleton() { return `<div class="admin-card">${Array.from({ length: 4 }).map(() => `<div class="admin-skeleton" style="margin:8px 0"></div>`).join("")}</div>`; }
   async function renderSection() {
-    const content = $("adminContent");
+    if (!currentUser) return;
+    // Each fetch owns its container. A late result cannot replace a newer section.
+    const content = document.createElement("div");
+    content.className = "admin-content";
     content.innerHTML = skeleton();
+    $("adminContent").replaceChildren(content);
     try {
       if (currentSection === "overview") await renderOverview(content);
       else if (currentSection === "users") await renderUsers(content);
@@ -82,6 +110,12 @@
       else if (currentSection === "storage") await renderStorage(content);
       else if (currentSection === "audit") await renderAudit(content);
       else if (currentSection === "settings") await renderSettings(content);
+      for (const table of content.querySelectorAll("table")) {
+        const labels = [...table.querySelectorAll("th")].map(th => th.textContent);
+        table.querySelectorAll("tbody td:not([colspan])").forEach(cell => {
+          cell.dataset.label = labels[cell.cellIndex];
+        });
+      }
     } catch (error) {
       content.innerHTML = `<div class="admin-card admin-error">${esc(error.message)}</div>`;
     }
@@ -98,20 +132,20 @@
         <p>${esc(data.service)} ${esc(data.release)} — ${esc(data.timestamp)}</p>
       </div>`;
   }
-  let usersCache = [];
   async function renderUsers(content) {
     const q = new URLSearchParams();
-    const query = $("userQuery")?.value || "";
-    const status = $("userStatus")?.value || "";
+    const query = filters.userQuery;
+    const status = filters.userStatus;
     if (query) q.set("q", query);
     if (status) q.set("status", status);
     const data = await api(`/api/admin/users?${q.toString()}`);
-    usersCache = data.users || [];
+    if (!content.isConnected) return;
+    const usersCache = data.users || [];
     content.innerHTML = `
       <div class="admin-card">
         <div class="admin-toolbar">
-          <input id="userQuery" class="admin-input" placeholder="Search name, username, email, or ID" value="${esc(query)}">
-          <select id="userStatus" class="admin-select">
+          <input aria-label="Search users" type="search" id="userQuery" class="admin-input" placeholder="Search name, username, email, or ID" value="${esc(query)}">
+          <select aria-label="Account status" id="userStatus" class="admin-select">
             <option value="">All statuses</option>
             <option value="active" ${status === "active" ? "selected" : ""}>Active</option>
             <option value="suspended" ${status === "suspended" ? "selected" : ""}>Suspended</option>
@@ -140,30 +174,45 @@
           </tbody>
         </table>
       </div>`;
-    $("userSearchBtn").onclick = () => renderUsers(content);
+    bindFilter("userSearchBtn", "userQuery", "userStatus");
     content.querySelectorAll("[data-user-action]").forEach(btn => {
-      btn.onclick = () => userAction(btn.dataset.userId, btn.dataset.userAction);
+      btn.onclick = () => userAction(btn.dataset.userId, btn.dataset.userAction, btn.closest("tr").querySelector("strong").textContent);
     });
   }
-  async function userAction(userId, action) {
-    const reason = window.prompt(`Reason for ${action}:`) || "";
-    let until = "";
-    if (action === "suspend") until = window.prompt("Suspend until (ISO date/time, blank = 24h):") || "";
-    const body = { userId, action, reason };
-    if (until) body.until = until;
-    try {
-      await api("/api/admin/user-action", { method: "POST", body: JSON.stringify(body) });
-      toast("Moderation action recorded.");
+  function bindFilter(button, ...ids) {
+    const apply = () => {
+      ids.forEach(id => { filters[id] = $(id).value.trim(); });
       renderSection();
-    } catch (error) { toast(error.message, false); }
+    };
+    $(button).onclick = apply;
+    ids.forEach(id => $(id).onkeydown = event => { if (event.key === "Enter" && !event.isComposing) apply(); });
+  }
+  function userAction(userId, action, name) {
+    const submit = { suspend: "Suspend account", unsuspend: "Lift suspension", warn: "Record warning" }[action];
+    const fields = `<label>Reason (optional)<textarea name="reason" maxlength="300"></textarea></label>` +
+      (action === "suspend" ? `<label>Suspend until<input class="admin-input" type="datetime-local" name="until"></label><p>Leave blank for 24 hours. Times are local.</p>` : "");
+    confirmChange({
+      title: submit, subject: name + " · " + userId, submit, fields, endpoint: "user-action",
+      values({ reason, until }) {
+        const body = { userId, action, reason };
+        if (until) {
+          if (!(Date.parse(until) > Date.now())) throw new Error("Choose a future suspension end date.");
+          body.until = new Date(until).toISOString();
+        }
+        return body;
+      },
+      success: "Moderation action recorded."
+    });
   }
   async function renderBadges(content) {
-    const data = await api("/api/admin/review");
+    const query = filters.badgeQuery;
+    const data = await api("/api/admin/review?q=" + encodeURIComponent(query));
+    if (!content.isConnected) return;
     const users = data.users || [];
     content.innerHTML = `
       <div class="admin-card">
         <div class="admin-toolbar">
-          <input id="badgeQuery" class="admin-input" placeholder="Search users">
+          <input type="search" id="badgeQuery" class="admin-input" aria-label="Search badges by user" placeholder="Search users" value="${esc(query)}">
           <button class="admin-button" id="badgeSearchBtn">Search</button>
         </div>
       </div>
@@ -177,7 +226,7 @@
                 <td>${(user.trustedBadges || []).map(b => `<span class="admin-badge trusted">${esc(b)}</span>`).join(" ") || "—"}</td>
                 <td>${(user.reviewedTrustedBadges || []).map(b => `<span class="admin-badge">${esc(b)}</span>`).join(" ") || "—"}</td>
                 <td>
-                  <select class="admin-select" data-badge-user="${esc(user.id)}">
+                  <select aria-label="Badge for ${esc(user.name)}" class="admin-select" data-badge-user="${esc(user.id)}">
                     ${["verified","founder","administrator","developer","moderator"].map(b => `<option value="${b}">${b}</option>`).join("")}
                   </select>
                   <button class="admin-button" data-grant="${esc(user.id)}">Grant</button>
@@ -187,36 +236,17 @@
           </tbody>
         </table>
       </div>`;
-    async function load() {
-      const q = $("badgeQuery").value.trim();
-      const review = await api(`/api/admin/review${q ? `?q=${encodeURIComponent(q)}` : ""}`);
-      const body = $("adminContent");
-      // rerender table only
-      const tbody = body.querySelector("tbody");
-      // simple: re-run full section
-      renderBadges(body.parentElement ? $("adminContent") : content);
-    }
-    $("badgeSearchBtn").onclick = () => renderBadges(content);
-    content.querySelectorAll("[data-grant]").forEach(btn => {
-      btn.onclick = async () => {
-        const userId = btn.dataset.grant;
-        const select = content.querySelector(`select[data-badge-user="${userId}"]`);
-        try {
-          await api("/api/admin/trusted-badge", { method: "POST", body: JSON.stringify({ userId, badge: select.value, enabled: true }) });
-          toast("Trusted badge granted.");
-          renderSection();
-        } catch (error) { toast(error.message, false); }
-      };
-    });
-    content.querySelectorAll("[data-revoke]").forEach(btn => {
-      btn.onclick = async () => {
-        const userId = btn.dataset.revoke;
-        const select = content.querySelector(`select[data-badge-user="${userId}"]`);
-        try {
-          await api("/api/admin/trusted-badge", { method: "POST", body: JSON.stringify({ userId, badge: select.value, enabled: false }) });
-          toast("Trusted badge revoked.");
-          renderSection();
-        } catch (error) { toast(error.message, false); }
+    bindFilter("badgeSearchBtn", "badgeQuery");
+    content.querySelectorAll("[data-grant], [data-revoke]").forEach(btn => {
+      btn.onclick = () => {
+        const enabled = !!btn.dataset.grant, userId = btn.dataset.grant || btn.dataset.revoke;
+        const row = btn.closest("tr"), badge = row.querySelector("select").value;
+        const submit = enabled ? "Grant badge" : "Revoke badge";
+        confirmChange({
+          title: submit, submit, endpoint: "trusted-badge",
+          subject: `${row.querySelector("strong").textContent} · ${badge}${badge === "administrator" ? ". This changes dashboard access." : ""}`,
+          values: () => ({ userId, badge, enabled }), success: enabled ? "Trusted badge granted." : "Trusted badge revoked."
+        });
       };
     });
   }
@@ -240,23 +270,24 @@
       </div>`;
   }
   async function renderReports(content) {
-    const status = $("reportStatus")?.value || "";
-    const category = $("reportCategory")?.value || "";
+    const status = filters.reportStatus;
+    const category = filters.reportCategory;
     const q = new URLSearchParams();
     if (status) q.set("status", status);
     if (category) q.set("category", category);
     const data = await api(`/api/admin/reports?${q.toString()}`);
+    if (!content.isConnected) return;
     const reports = data.reports || [];
     content.innerHTML = `
       <div class="admin-card">
         <div class="admin-toolbar">
-          <select id="reportStatus" class="admin-select">
+          <select aria-label="Report status" id="reportStatus" class="admin-select">
             <option value="">All statuses</option>
             <option value="open" ${status === "open" ? "selected" : ""}>Open</option>
             <option value="resolved" ${status === "resolved" ? "selected" : ""}>Resolved</option>
             <option value="dismissed" ${status === "dismissed" ? "selected" : ""}>Dismissed</option>
           </select>
-          <select id="reportCategory" class="admin-select">
+          <select aria-label="Report category" id="reportCategory" class="admin-select">
             <option value="">All categories</option>
             ${["spam","harassment","impersonation","inappropriate","scam","abuse","other"].map(c => `<option value="${c}" ${category === c ? "selected" : ""}>${c}</option>`).join("")}
           </select>
@@ -272,7 +303,8 @@
                 <td><strong>${esc(r.id)}</strong><br><small>${esc(r.createdAt)}</small></td>
                 <td>${esc(r.targetType)}<br><small>${esc(r.targetId)}</small></td>
                 <td>${esc(r.category)}</td>
-                <td>${esc(r.evidence || r.details || "—")}</td>
+                <td>${esc(r.evidence || "—")}${r.details ? `<p>${esc(r.details)}</p>` : ""}
+                ${(r.notes || []).map(n => `<p><small>Note · ${esc(n.text)}</small></p>`).join("")}</td>
                 <td>${esc(r.status)}${r.decision ? `<br><small>${esc(r.decision)}</small>` : ""}</td>
                 <td>
                   <button class="admin-button secondary" data-report-action="note" data-report-id="${esc(r.id)}">Note</button>
@@ -283,44 +315,38 @@
           </tbody>
         </table>
       </div>`;
-    $("reportFilterBtn").onclick = () => renderReports(content);
+    bindFilter("reportFilterBtn", "reportStatus", "reportCategory");
     content.querySelectorAll("[data-report-action]").forEach(btn => {
-      btn.onclick = async () => {
-        const reportId = btn.dataset.reportId;
-        const action = btn.dataset.reportAction;
-        const notes = action === "note" ? (window.prompt("Internal note:") || "") : (window.prompt("Decision notes (optional):") || "");
-        const decision = action === "resolve" ? "Resolved by administrator" : action === "dismiss" ? "Dismissed by administrator" : "Note added";
-        try {
-          await api("/api/admin/reports/decision", { method: "POST", body: JSON.stringify({ reportId, action, decision, notes }) });
-          toast("Report updated.");
-          renderSection();
-        } catch (error) { toast(error.message, false); }
+      btn.onclick = () => {
+        const { reportId, reportAction: action } = btn.dataset;
+        const submit = { resolve: "Resolve report", dismiss: "Dismiss report", note: "Add note" }[action];
+        const report = reports.find(item => item.id === reportId);
+        confirmChange({
+          title: submit, submit, endpoint: "reports/decision",
+          subject: report.category + " · " + report.evidence,
+          fields: `<label>${action === "note" ? "Internal note" : "Decision notes (optional)"}<textarea name="notes" maxlength="500" ${action === "note" ? "required" : ""}></textarea></label>`,
+          values: ({ notes }) => ({ reportId, action, notes }), success: "Report updated."
+        });
       };
     });
   }
+  function stats(title, values) {
+    const pairs = Object.entries(values || {});
+    const rows = pairs.map(([key, value]) => {
+      const label = key.replace(/([a-z0-9])([A-Z])/g, "$1 $2").replace(/^./, letter => letter.toUpperCase());
+      if (typeof value === "object" && value) return stats(label, value);
+      const display = typeof value === "boolean" ? (value ? "Yes" : "No") : value;
+      return `<div><dt>${esc(label)}</dt><dd>${esc(display)}</dd></div>`;
+    });
+    return `<div class="admin-card"><h3>${esc(title)}</h3>${rows.length ? `<dl class="admin-stats">${rows.join("")}</dl>` : "<p>No entries.</p>"}</div>`;
+  }
   async function renderHealth(content) {
     const data = await api("/api/admin/health");
-    content.innerHTML = `
-      <div class="admin-card">
-        <h3>Measured</h3>
-        <pre>${esc(JSON.stringify(data.measured, null, 2))}</pre>
-      </div>
-      <div class="admin-card">
-        <h3>Estimates</h3>
-        <pre>${esc(JSON.stringify(data.estimates, null, 2))}</pre>
-      </div>
-      <div class="admin-card">
-        <h3>Counts</h3>
-        <pre>${esc(JSON.stringify(data.counts, null, 2))}</pre>
-      </div>
-      <div class="admin-card">
-        <h3>Recent errors</h3>
-        <pre>${esc(JSON.stringify(data.recentErrors || [], null, 2))}</pre>
-      </div>`;
+    content.innerHTML = stats("Measured", data.measured) + stats("Estimates", data.estimates) +
+      stats("Counts", data.counts) + stats("Recent errors", data.recentErrors);
   }
   async function renderStorage(content) {
-    const data = await api("/api/admin/storage");
-    content.innerHTML = `<div class="admin-card"><pre>${esc(JSON.stringify(data, null, 2))}</pre></div>`;
+    content.innerHTML = stats("Storage", await api("/api/admin/storage"));
   }
   async function renderAudit(content) {
     const data = await api("/api/admin/audit?limit=100");
@@ -343,15 +369,18 @@
   }
   async function renderSettings(content) {
     const data = await api("/api/admin/settings");
-    content.innerHTML = `<div class="admin-card"><pre>${esc(JSON.stringify(data, null, 2))}</pre></div>`;
+    content.innerHTML = stats("Configuration", data);
   }
   document.querySelectorAll(".admin-nav-item").forEach(btn => {
+    $("adminPage").add(new Option(btn.textContent, btn.dataset.section));
     btn.addEventListener("click", () => setSection(btn.dataset.section));
   });
+  $("adminPage").onchange = event => setSection(event.target.value);
   $("adminSignOut").onclick = async () => {
-    try { await api("/api/logout", { method: "POST", body: "{}" }); } catch {}
-    sessionStorage.removeItem("turbochat_admin_token");
-    window.location.href = "index.html";
+    try {
+      await api("/api/logout", { method: "POST", body: "{}" });
+      window.location.replace("./");
+    } catch (error) { toast(error.message, false); }
   };
   (async () => {
     const ok = await checkAccess();

@@ -4,7 +4,7 @@ import { once } from "node:events";
 // A tiny local stand-in for the Upstash Redis REST API. It implements only the
 // commands used by lib/redis-store.mjs so tests and local Vercel runs need no account.
 export async function createFakeUpstash({ token = "test-upstash-token", port = 0 } = {}) {
-  const records = new Map();
+  const records = new Map(), counts = new Map();
   let now = Date.now();
   const live = key => {
     const entry = records.get(key);
@@ -24,6 +24,8 @@ export async function createFakeUpstash({ token = "test-upstash-token", port = 0
   };
   const execute = command => {
     const [name, ...args] = command;
+    counts.set(name, (counts.get(name) || 0) + 1);
+    if (name === "MGET") return args.map(key => live(key)?.value ?? null);
     if (name === "GET") return live(args[0])?.value ?? null;
     if (name === "SET") {
       if (args.includes("NX") && live(args[0])) return null;
@@ -42,6 +44,11 @@ export async function createFakeUpstash({ token = "test-upstash-token", port = 0
     if (name === "EVAL") {
       const script = String(args[0] || "");
       const key = args[2];
+      if (script.includes("SET") && args[1] === 2) {
+        if (live(key)?.value !== args[4]) return 0;
+        records.set(args[3], { value: args[5], expiresAt: Infinity });
+        return 1;
+      }
       if (script.includes("DEL")) {
         // Compare-and-delete script used to release a lock.
         const entry = live(key);
@@ -75,7 +82,7 @@ export async function createFakeUpstash({ token = "test-upstash-token", port = 0
   server.listen(port, "127.0.0.1"); await once(server, "listening");
   const url = `http://127.0.0.1:${server.address().port}`;
   return {
-    url, token, records,
+    url, token, records, counts,
     advance(ms) { now += ms; },
     close: () => new Promise(resolve => server.close(resolve))
   };

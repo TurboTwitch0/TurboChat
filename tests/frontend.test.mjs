@@ -8,7 +8,7 @@ const source = await readFile(new URL("../app.js", import.meta.url), "utf8");
 const entry = "bind(); renderMessages(); updateIdentity(); start();";
 assert.ok(source.includes(entry), "The test harness must replace only the application startup.");
 // Expose functions in the test-only copy; production does not export internals.
-const testSource = source.replace(entry, "globalThis.app = { state, drafts, openRoomDirectory, setMemberPanel, formatMessageText, insertComposerEmoji, emojiPicker, toggleReaction, copyMessage, canManageParty, toggleFollow, partyDeletionModal, accountDeletionModal, profileModal, replyDrafts, startReply, cancelReply, jumpToMessage, renderMessage, chooseDrafts, addMessage, setView, renderRoomList, saveDraft, restoreDraft, selectChannel, pollUpdates, sendMessage, receiveLiveEvent, typingPeers, bind, renderMessages, renderVoice, setConnected, loadChannel, bootstrap, scrollBehavior, renderShowcase, selectShowcase, showcaseKeydown, messageFollow, scrollToLatest, scheduleBottomScroll, handleFeedScroll, pauseMessageFollow, initMessageScrolling, enterMessageRoom, visibleMessages, hideWorldHistory, restoreWorldHistory, api, authModal, refreshIdentity, start, signOut, roomForm, createServerModal, addServerChannelModal, serverSettingsModal, channelSettingsModal, discoveryModal, joinDiscoveredServer, moveChannel, dropChannel, serverChannelGroups, closeModal, inviteGeneral, inviteCreated, editMessage, deleteMessage, connectLive, requestVoiceJoin, decodeVoicePacket, handleVoiceSignal, voicePeers, conversation, activeConversation, applySocial, refreshSocial, renderConversations, renderDMNav, syncDMLayout, conversationUnreadFor, conversationUnreadTotal, markConversationRead, startDirectMessage, respondFriendRequest, removeFriendAction, blockUserAction, unblockUserAction, submitAddFriend, socialAction, groupCreateModal, conversationSettingsModal, submitConversationUpdate, readOnlyNoticeText, composerReadOnly, updateConversationFromMessage, sameIdList, copyFriendCode };");
+const testSource = source.replace(entry, "globalThis.app = { state, drafts, openRoomDirectory, setMemberPanel, formatMessageText, insertComposerEmoji, emojiPicker, toggleReaction, copyMessage, canManageParty, toggleFollow, partyDeletionModal, accountDeletionModal, profileModal, openProfilePopup, refreshProfilePopup, replyDrafts, startReply, cancelReply, jumpToMessage, renderMessage, chooseDrafts, addMessage, setView, renderRoomList, saveDraft, restoreDraft, selectChannel, pollUpdates, sendMessage, receiveLiveEvent, typingPeers, bind, renderMessages, renderVoice, setConnected, loadChannel, bootstrap, scrollBehavior, renderShowcase, selectShowcase, showcaseKeydown, messageFollow, scrollToLatest, scheduleBottomScroll, handleFeedScroll, pauseMessageFollow, initMessageScrolling, enterMessageRoom, visibleMessages, hideWorldHistory, restoreWorldHistory, api, authModal, refreshIdentity, start, signOut, roomForm, createServerModal, addServerChannelModal, serverSettingsModal, channelSettingsModal, discoveryModal, joinDiscoveredServer, moveChannel, dropChannel, serverChannelGroups, closeModal, inviteGeneral, inviteCreated, editMessage, deleteMessage, connectLive, requestVoiceJoin, decodeVoicePacket, handleVoiceSignal, voicePeers, conversation, activeConversation, applySocial, refreshSocial, renderConversations, renderDMNav, syncDMLayout, conversationUnreadFor, conversationUnreadTotal, markConversationRead, startDirectMessage, respondFriendRequest, removeFriendAction, blockUserAction, unblockUserAction, submitAddFriend, socialAction, groupCreateModal, conversationSettingsModal, submitConversationUpdate, readOnlyNoticeText, composerReadOnly, updateConversationFromMessage, sameIdList, copyFriendCode, reportDialog, showDMList, updateMusic };");
 
 // Response metadata is a fixture-only wrapper; application payloads stay unchanged.
 const mockHttp = (data, options = {}) => ({ fixtureResponse: { data, status: 200, ...options } });
@@ -19,7 +19,7 @@ function deferred() {
   return { promise, resolve, reject };
 }
 
-function fixture({ storage = new Map(), request = () => undefined, reducedMotion = false, storageBlocked = false, locationSearch = "", replySupport = true, deliverySupport = false, navigator = {}, copy = () => false, eventSource = null, localHost = false } = {}) {
+function fixture({ storage = new Map(), request = () => undefined, reducedMotion = false, storageBlocked = false, locationSearch = "", replySupport = true, deliverySupport = false, navigator = {}, copy = () => false, eventSource = null, localHost = false, history = null, compact = false } = {}) {
   const elements = new Map(), requests = [], timers = new Map(), timerDelays = new Map(), intervals = new Map(), listeners = new Map(), historyChanges = [];
   const frames = new Map(), windowListeners = new Map(), fontListeners = new Map(), resizeObservers = [], fontReady = deferred();
   let timerId = 0, frameId = 0, activeElement = null;
@@ -126,6 +126,7 @@ function fixture({ storage = new Map(), request = () => undefined, reducedMotion
         getAttribute: name => attributes.get(name),
         removeAttribute: name => attributes.delete(name),
         addEventListener: (type, listener) => addListener(eventListeners, type, listener),
+        contains(child) { return child === this || (child && this.contains(child.parentNode)); },
         focus(options) { this.focused = true; this.focusOptions = options; activeElement = this; },
         setSelectionRange(start, end) { this.selectionStart = start; this.selectionEnd = end; },
         select() { this.selected = true; this.setSelectionRange(0, this.value.length); },
@@ -179,7 +180,7 @@ function fixture({ storage = new Map(), request = () => undefined, reducedMotion
   const context = vm.createContext({
     location: localHost ? { hostname: "localhost", protocol: "http:", port: "3000", origin: "http://localhost:3000", pathname: "/", search: locationSearch } : { hostname: "orbit.test", protocol: "https:", port: "", origin: "https://orbit.test", pathname: "/", search: locationSearch },
     ...(eventSource ? { EventSource: eventSource } : {}),
-    history: { replaceState: (...args) => historyChanges.push(args) },
+    history: history || { replaceState: (...args) => historyChanges.push(args) },
     localStorage: { getItem: key => storage.get(key) ?? null, setItem: (key, value) => { if (storageBlocked) throw new Error("Browser storage is unavailable"); storage.set(key, value); } },
     crypto: { randomUUID }, URL, URLSearchParams, console, Event, AbortController, btoa, atob, TextDecoder, TextEncoder,
     document: {
@@ -196,7 +197,7 @@ function fixture({ storage = new Map(), request = () => undefined, reducedMotion
       addEventListener: (type, listener) => listeners.set(type, listener),
       fonts: { ready: fontReady.promise, addEventListener: (type, listener) => addListener(fontListeners, type, listener) }
     },
-    window: { addEventListener: (type, listener) => addListener(windowListeners, type, listener), matchMedia: () => ({ matches: reducedMotion }) }, navigator,
+    window: { addEventListener: (type, listener) => addListener(windowListeners, type, listener), matchMedia: query => ({ matches: query.includes("max-width") ? compact : reducedMotion }) }, navigator,
     setTimeout: (callback, delay) => { timers.set(++timerId, callback); timerDelays.set(timerId, delay); return timerId; },
     clearTimeout: id => { timers.delete(id); timerDelays.delete(id); },
     setInterval: callback => { intervals.set(++timerId, callback); return timerId; },
@@ -210,7 +211,7 @@ function fixture({ storage = new Map(), request = () => undefined, reducedMotion
       disconnect() { this.targets.clear(); }
     },
     fetch: async (url, options = {}) => {
-      const parsed = new URL(url, "https://orbit.test");
+      const parsed = new URL(url, context.location.origin);
       const record = { url: parsed, method: options.method || "GET", body: options.body ? JSON.parse(options.body) : null, signal: options.signal };
       requests.push(record);
       const abortable = async work => {
@@ -1251,7 +1252,7 @@ test("sending while reading history resumes following through optimistic and acc
   assert.doesNotMatch(element("#messageList").innerHTML, /Sending…/);
 });
 
-test("the first successful World history load starts clean once, keeps new arrivals, and remembers Restore across reload", async () => {
+test("World shows earlier messages on first visit, keeps new arrivals after explicit Hide, and remembers Restore across reload", async () => {
   const old = [{ id: "initial-world-history", text: "Earlier shared World text", createdAt: "2026-10-27T12:00:00Z" }];
   const fresh = { id: "after-initial-view", text: "A new arrival after the clean view", createdAt: "2026-10-27T12:00:01Z" };
   for (const method of ["bootstrap", "loadChannel"]) {
@@ -1261,6 +1262,11 @@ test("the first successful World history load starts clean once, keeps new arriv
     const loading = method === "bootstrap" ? app.bootstrap() : app.loadChannel("global");
     assert.notEqual(JSON.parse(storage.get("orbit.chat.v3") || "{}").worldHistoryInitialized, true);
     response.resolve({ messages: old }); await loading;
+    assert.deepEqual([...app.visibleMessages("global")].map(item => item.id), [old[0].id]);
+    assert.match(element("#messageList").innerHTML, /Earlier shared World text/);
+    assert.equal(element("#worldHistoryToggle").textContent, "Hide earlier texts");
+    assert.equal(JSON.parse(storage.get("orbit.chat.v3")).worldHistoryReset, null);
+    element("#worldHistoryToggle").onclick();
     assert.equal(app.visibleMessages("global").length, 0);
     assert.equal(app.state.messages.global.length, 1);
     assert.match(element("#messageList").innerHTML, /fresh view/i);
@@ -1505,11 +1511,11 @@ test("the mobile voice panel opens only on request and closes without leaving vo
   const panel = element("#rightPanel"), toggle = element("#mobileVoice");
   assert.equal(panel.classList.contains("mobile-open"), false);
   assert.equal(toggle.getAttribute("aria-expanded"), "false");
-  assert.equal(toggle.getAttribute("aria-label"), "Show voice controls");
+  assert.equal(toggle.getAttribute("aria-label"), "Show members and voice controls");
   toggle.onclick();
   assert.equal(panel.classList.contains("mobile-open"), true);
   assert.equal(toggle.getAttribute("aria-expanded"), "true");
-  assert.equal(toggle.getAttribute("aria-label"), "Hide voice controls");
+  assert.equal(toggle.getAttribute("aria-label"), "Hide members and voice controls");
   assert.equal(app.state.voiceRoom, "global");
   toggle.onclick();
   assert.equal(panel.classList.contains("mobile-open"), false);
@@ -3121,7 +3127,7 @@ test("the mention list reports its active option, closes on outside clicks and f
   const arrowDown = () => input.onkeydown({ key: "ArrowDown", shiftKey: false, isComposing: false, keyCode: 0, preventDefault() {}, stopPropagation() {} });
   type("Hi @ma");
   assert.equal(menu.classList.contains("hidden"), false);
-  assert.equal(input.getAttribute("aria-expanded"), "true");
+  assert.equal(input.getAttribute("aria-expanded"), undefined, "textareas expose the active suggestion through aria-activedescendant");
   assert.equal(input.getAttribute("aria-controls"), "mentionMenu");
   assert.equal(input.getAttribute("aria-activedescendant"), "mentionOption0");
   arrowDown();
@@ -3130,7 +3136,7 @@ test("the mention list reports its active option, closes on outside clicks and f
   assert.equal(menu.classList.contains("hidden"), false, "clicking the composer keeps the list open");
   click({ closest: () => null });
   assert.equal(menu.classList.contains("hidden"), true, "clicking elsewhere closes the list");
-  assert.equal(input.getAttribute("aria-expanded"), "false");
+  assert.equal(input.getAttribute("aria-controls"), undefined);
   assert.equal(input.getAttribute("aria-activedescendant"), undefined);
   type("Hi @ma");
   arrowDown();
@@ -3928,4 +3934,293 @@ test("friend request, accept, message, and block actions call their endpoints an
   assert.match(element("#toast").textContent, /Blocked Briar/);
   assert.match(element("#dmSidebarBody").innerHTML, /data-unblock-user="bpub"/);
   assert.equal(app.state.active, "global", "a blocked conversation that disappears falls back safely");
+});
+
+test("Explore opens five real rooms and swiping previews the right voice destination without joining", () => {
+  const { app, element, requests } = fixture();
+  app.bind(); app.chooseDrafts(null);
+  const rooms = [...element("#homeRooms").innerHTML.matchAll(/data-channel="([^"]+)"/g)].map(match => match[1]);
+  assert.deepEqual(rooms, ["global", "music", "travel", "makers", "lounge"]);
+  assert.match(element("#showcaseCards").innerHTML, /assets\/orbit-home\.webp/);
+  const stage = element("#roomShowcase"), swipe = (x, y, button = false) => {
+    stage.onpointerdown({ pointerType: "touch", pointerId: 1, isPrimary: true, clientX: 180, clientY: 60, target: { closest: () => button } });
+    stage.onpointerup({ pointerId: 1, clientX: 180 + x, clientY: 60 + y });
+  };
+  swipe(-60, 100); swipe(-110, 0, true);
+  assert.equal(element("#showcaseOpen").dataset.channel, "global");
+  swipe(-85, 4);
+  assert.equal(element("#showcaseOpen").dataset.channel, "music");
+  assert.equal(element("#showcaseVoice").dataset.voiceRoom, "music");
+  assert.equal(element("#showcaseVoice").getAttribute("aria-label"), "Voice chat in Now Playing");
+  assert.equal(app.state.active, "global");
+  assert.equal(requests.length, 0);
+  app.renderRoomList();
+  assert.match(element("#serverList").innerHTML, /data-create-server/);
+  assert.match(element("#serverList").innerHTML, /data-browse-servers/);
+  assert.doesNotMatch(element("#spaceList").innerHTML, /aria-current/);
+  app.setView("chat"); app.renderRoomList();
+  assert.match(element("#spaceList").innerHTML, /data-channel="global" aria-current="true"/);
+});
+
+test("the conversation finder offers destinations immediately and handles keyboard navigation", () => {
+  const { app, element, requests } = fixture();
+  app.bind(); app.state.active = "travel"; element("#searchOpen").onclick();
+  const input = element("#searchInput"), results = element("#searchResults");
+  assert.equal(results.innerHTML.match(/data-search-room="([^"]+)"/)?.[1], "travel");
+  assert.match(results.innerHTML, /The Slow Lounge/);
+  input.value = "music"; input.oninput();
+  assert.match(results.innerHTML, /data-search-room="music"/);
+  const room = element("#result"), clicks = [];
+  room.click = () => clicks.push("music");
+  results.querySelectorAll = () => [room];
+  input.onkeydown({ target: input, key: "ArrowDown", preventDefault() {} });
+  assert.equal(room.focused, true);
+  results.onkeydown({ target: room, key: "ArrowUp", preventDefault() {} });
+  assert.equal(input.focused, true);
+  input.onkeydown({ key: "Enter", target: input, isComposing: true });
+  assert.equal(clicks.length, 0);
+  input.onkeydown({ key: "Enter", target: input, preventDefault() {} });
+  assert.deepEqual(clicks, ["music"]);
+  assert.equal(requests.length, 0, "room suggestions are local");
+});
+
+test("room badges and Mark all read leave the private inbox untouched", () => {
+  const { app, element } = fixture();
+  app.state.profile = { id: "river", name: "River" }; app.chooseDrafts(app.state.profile);
+  app.state.social.conversations = [{ id: "dm-a", type: "dm", name: "Aria", unread: 7 }];
+  app.state.unread = { makers: 2, "dm-a": 7 }; app.state.mentions = { makers: 1, "dm-a": 1 };
+  app.renderRoomList(); app.openRoomDirectory();
+  assert.equal(element("#phoneRoomBadge").textContent, "2");
+  assert.equal(element("#dmPhoneBadge").textContent, "7");
+  element("#directoryReadAll").onclick();
+  assert.equal(element("#directoryReadAll").disabled, true);
+  assert.equal(element("#roomsButton").getAttribute("aria-label"), "Rooms");
+  assert.equal(app.state.unread["dm-a"], 7);
+  assert.equal(app.state.mentions["dm-a"], 1);
+  assert.equal(element("#dmRailBadge").textContent, "7");
+});
+
+test("phone inbox previews do not mark DMs read until the conversation is actually visible", async () => {
+  const social = { signedIn: true, conversations: [{ id: "dm-a", name: "Aria", type: "dm", members: [], unread: 1 }] };
+  const { app, requests } = fixture({ compact: true, request(record) {
+    if (record.url.pathname === "/api/social") return social;
+    if (record.url.pathname === "/api/messages") return { messages: [{ id: "one", channel: "dm-a", text: "Hi!", user: "Aria" }] };
+  } });
+  app.state.profile = { id: "river", name: "River" }; app.chooseDrafts(app.state.profile);
+  app.state.loading = false; app.applySocial(social); app.setView("dms");
+  await new Promise(resolve => setImmediate(resolve));
+  const reads = () => requests.filter(r => r.url.pathname === "/api/conversations/read");
+  assert.equal(reads().length, 0);
+  await app.selectChannel("dm-a"); await new Promise(resolve => setImmediate(resolve));
+  assert.ok(reads().some(r => r.body.messageId === "one"));
+  const initial = reads().length;
+  app.showDMList(true);
+  app.addMessage("dm-a", { id: "two", channel: "dm-a", text: "Still there?", user: "Aria", owned: false });
+  assert.equal(app.state.unread["dm-a"], 1);
+  assert.equal(reads().length, initial);
+  app.showDMList(false);
+  assert.equal(reads().at(-1).body.messageId, "two");
+});
+
+test("browser history restores independent public and DM drafts and rejects stale destinations", async () => {
+  const entries = [], history = {
+    state: null,
+    replaceState(data, ...args) { this.state = data; entries[entries.length ? entries.length - 1 : 0] = data; assert.equal(args.length, 1); },
+    pushState(data, ...args) { this.state = data; entries.push(data); assert.equal(args.length, 1); }
+  };
+  const social = { signedIn: true, conversations: [{ id: "dm-a", name: "Aria", type: "dm", members: [] }] };
+  const { app, element, windowEvent } = fixture({ history, request: record => record.url.pathname === "/api/social" ? social : undefined });
+  app.bind(); app.state.profile = { id: "river", name: "River" }; app.chooseDrafts(app.state.profile);
+  app.state.loading = false; app.applySocial(social);
+  app.setView("discover"); await app.selectChannel("makers");
+  element("#messageInput").value = "My poster"; app.saveDraft();
+  app.setView("dms");
+  element("#messageInput").value = "Private plans"; app.saveDraft();
+  app.setView("chat");
+  assert.equal(app.state.active, "makers"); assert.equal(element("#messageInput").value, "My poster");
+  assert.deepEqual(entries.map(e => e.turboChat.view), ["discover", "chat", "dms", "chat"]);
+  assert.doesNotMatch(JSON.stringify(entries), /Private plans|My poster|river/i);
+  history.state = entries[2]; windowEvent("popstate", { state: history.state });
+  assert.equal(app.state.active, "dm-a");
+  assert.equal(element("#messageInput").value, "Private plans");
+  assert.equal(entries.length, 4);
+  history.state = entries[1]; windowEvent("popstate", { state: history.state });
+  assert.equal(app.state.active, "makers");
+  app.chooseDrafts(null);
+  windowEvent("popstate", { state: entries[2] });
+  assert.equal(app.state.view, "discover");
+  assert.notEqual(app.state.active, "dm-a");
+});
+
+test("music library changes preserve the active player and in-progress song form", () => {
+  const { app, element } = fixture();
+  app.bind(); app.state.active = "music"; app.state.view = "chat";
+  app.updateMusic({ title: "Midnight Arcade", url: "https://orbit.test/media/midnight-arcade.wav" });
+  const player = element("#musicPlayer"), markup = player.innerHTML;
+  assert.match(markup, /midnight-arcade\.wav/);
+  Object.defineProperty(player, "innerHTML", { get: () => markup, set() { assert.fail("the player was remounted"); } });
+  const toggle = element("#musicToggle");
+  toggle.onclick(); assert.equal(toggle.getAttribute("aria-expanded"), "true");
+  element("#musicTitle").value = "My next song";
+  toggle.onclick(); assert.equal(toggle.getAttribute("aria-expanded"), "false");
+  assert.equal(element("#musicLibrary").classList.contains("hidden"), true);
+  assert.equal(element("#musicTitle").value, "My next song");
+  app.setView("dms");
+  assert.equal(element("#musicPanel").classList.contains("hidden"), true);
+  assert.equal(element("#chatView").classList.contains("dm-empty"), true);
+});
+
+test("reports only send retained message references once and never dismiss a newer dialog", async () => {
+  const pending = deferred();
+  const { app, element, requests } = fixture({ request: r => r.url.pathname === "/api/reports" ? pending.promise : undefined });
+  const incoming = { id: "m-1", channel: "music", text: "<script>untrusted</script>", owned: false };
+  app.bind(); app.state.active = "music"; app.state.messages.music = [incoming, { ...incoming, id: "mine", owned: true }];
+  app.reportDialog("message", "m-1");
+  assert.equal(element("#modalRoot").innerHTML, "");
+  app.state.profile = { id: "river" };
+  app.reportDialog("message", "mine"); app.reportDialog("message", "missing");
+  assert.equal(element("#modalRoot").innerHTML, "");
+  app.reportDialog("message", "m-1");
+  assert.match(element("#modalRoot").innerHTML, /&lt;script&gt;untrusted/);
+  element("#reportCancel").onclick(); assert.equal(requests.length, 0);
+  app.reportDialog("message", "m-1");
+  element("#reportCategory").value = "spam"; element("#reportDetails").value = "  Repeated  ";
+  const event = { preventDefault() {} }, done = element("#reportForm").onsubmit(event);
+  await element("#reportForm").onsubmit(event);
+  assert.equal(requests.length, 1);
+  assert.deepEqual(requests[0].body, { targetType: "message", targetId: "m-1", category: "spam", channel: "music", details: "Repeated" });
+  element("#reportCancel").onclick(); app.openRoomDirectory();
+  pending.resolve({ ok: true }); await done;
+  assert.match(element("#modalRoot").innerHTML, /roomDirectoryResults/);
+});
+
+test("hosted localhost uses polling while a same-origin Node preview uses the live stream", async () => {
+  const streams = [];
+  class Stream { constructor(url) { streams.push(url); } addEventListener() {} close() {} }
+  for (const localHost of [true, false]) {
+    const { app, requests } = fixture({ localHost, eventSource: Stream, request(record) {
+      if (record.url.pathname === "/api/bootstrap") return { features: { transport: localHost ? "poll" : "sse" } };
+    } });
+    await app.bootstrap(); app.connectLive(); await new Promise(resolve => setImmediate(resolve));
+    assert.equal(requests.some(r => r.url.pathname === "/api/updates"), localHost);
+    assert.equal(requests.every(r => r.url.origin === (localHost ? "http://localhost:3000" : "https://orbit.test")), true);
+  }
+  assert.equal(streams.length, 1);
+  assert.match(streams[0], /^\/api\/events\?/);
+});
+
+test("a voice track without a network route offers retry and removes the warning after recovery", () => {
+  const { app, element } = fixture();
+  app.bind(); app.chooseDrafts(null);
+  Object.assign(app.state, { connected: true, view: "voice", voiceRoom: "global", peerId: "peer-you",
+    voiceMembers: [{ peerId: "peer-you", name: "A" }, { peerId: "peer-other", name: "B" }] });
+  const pc = { signalingState: "stable", connectionState: "new", iceGatheringState: "gathering", localDescription: { sdp: "v=0\r\n" } };
+  app.voicePeers.set("peer-other", pc);
+  app.renderVoice();
+  assert.match(element("#voiceTabStatus").textContent, /Connecting/);
+  assert.equal(element(".voice-wave").classList.contains("is-active"), false);
+  assert.equal(element("#voiceTabRetry").classList.contains("hidden"), true);
+  pc.iceGatheringState = "complete"; app.renderVoice();
+  assert.match(element("#voiceTabStatus").textContent, /No voice connection/);
+  assert.equal(element("#voiceTabRetry").classList.contains("hidden"), false);
+  assert.equal(element("#voiceDock").classList.contains("voice-warning"), true);
+  pc.connectionState = "connected"; app.renderVoice();
+  assert.match(element("#voiceTabStatus").textContent, /Voice connected/);
+  assert.equal(element("#voiceTabRetry").classList.contains("hidden"), true);
+  assert.equal(element(".voice-wave").classList.contains("is-active"), true);
+  pc.connectionState = "failed"; pc.localDescription.sdp += "a=candidate:1\r\n"; app.renderVoice();
+  assert.match(element("#voiceTabStatus").textContent, /reconnecting/);
+  app.voicePeers.clear(); app.state.voiceMembers = []; app.renderVoice();
+  assert.match(element("#voiceTabStatus").textContent, /Waiting/);
+  assert.equal(element("#voiceTabRetry").classList.contains("hidden"), true);
+});
+
+test("guest DMs show one sign-in invitation and leave the public navigation accessible", () => {
+  for (const compact of [false, true]) {
+    const { app, element } = fixture({ compact });
+    app.bind(); app.chooseDrafts(null); app.state.loading = false;
+    app.setView("dms");
+    assert.equal(element(".app-shell").classList.contains("dm-mode"), false);
+    assert.equal(element(".app-shell").classList.contains("dm-list-open"), false);
+    assert.equal(element("#dmSidebarBody").innerHTML, "");
+    assert.equal((element("#messageList").innerHTML.match(/data-open-auth/g) || []).length, 1);
+    assert.match(element("#messageList").innerHTML, /Explore public rooms/);
+  }
+});
+
+test("Explore shows real unread counts, mentions, drafts and shared songs without replacing room cards", () => {
+  const { app, element } = fixture();
+  app.bind(); app.chooseDrafts(null); app.state.loading = false;
+  app.setView("discover");
+  const cards = element("#homeRooms").innerHTML;
+  app.state.unread.music = 5; app.state.mentions.music = 2;
+  app.drafts.music = "Listening now";
+  app.renderRoomList();
+  assert.match(element("#spaceList").innerHTML, /<small class="space-indicators">.*?draft-mark.*?mention-badge.*?unread-badge.*?<\/small>/,
+    "the sidebar keeps multiple badges together below the full room name");
+  const badges = element("#homeBadges-music");
+  assert.match(badges.innerHTML, /Draft saved/);
+  assert.match(badges.innerHTML, /2 unread mentions/);
+  assert.match(badges.innerHTML, /5 unread messages/);
+  assert.equal(element("#homeBadges-global").innerHTML, "");
+  app.updateMusic({ title: "<Midnight Arcade>", url: "https://orbit.test/media/midnight-arcade.wav" });
+  assert.equal(element("#homeNote-music").textContent, "♫ <Midnight Arcade>");
+  assert.equal(element("#homeRooms").innerHTML, cards);
+  app.updateMusic(null);
+  assert.equal(element("#homeNote-music").textContent, "Share your soundtrack");
+  app.state.unread = {}; app.state.mentions = {}; delete app.drafts.music;
+  app.renderRoomList();
+  assert.equal(badges.innerHTML, "");
+});
+
+test("an open popup follows remote friend acceptance and does not revive a profile after a privacy change", async () => {
+  const prior = deferred();
+  const data = { profile: { id: "friend", name: "Mira", bio: "My garden", online: true }, friendship: "outgoing" };
+  let reply = data;
+  const { app, element, requests } = fixture({ request(record) {
+    if (record.url.pathname === "/api/profile") return reply;
+  } });
+  app.bind(); app.state.profile = { id: "me", name: "Sam" };
+  // The simple DOM fixture does not parse modal markup.
+  const root = element("#profilePopupRoot"); root.dataset.popupRequest = "1";
+  await app.openProfilePopup("friend");
+  assert.match(element("#modalRoot").innerHTML, /Cancel request/);
+  assert.match(element("#modalRoot").innerHTML, /My garden/);
+  reply = { ...data, friendship: "friends" };
+  app.receiveLiveEvent({ type: "social" });
+  await new Promise(resolve => setImmediate(resolve));
+  assert.match(element("#modalRoot").innerHTML, /profilePopupMessage/);
+  assert.doesNotMatch(element("#modalRoot").innerHTML, /Cancel request/);
+  const before = requests.length;
+  app.receiveLiveEvent({ type: "profile", profileId: "other" });
+  assert.equal(requests.length, before, "unrelated profile edits leave the open popup alone");
+  reply = prior.promise;
+  const stale = app.refreshProfilePopup("friend");
+  await new Promise(resolve => setImmediate(resolve));
+  reply = mockHttp({ error: "This profile is private." }, { status: 403 });
+  app.receiveLiveEvent({ type: "profile", profileId: "friend" });
+  await new Promise(resolve => setImmediate(resolve));
+  assert.match(root.innerHTML, /This profile is private/);
+  assert.doesNotMatch(root.innerHTML, /My garden|profilePopupMessage/);
+  assert.equal(element("#modalTitle").textContent, "Profile");
+  prior.resolve(data);
+  await stale;
+  assert.match(root.innerHTML, /This profile is private/);
+  assert.doesNotMatch(element("#modalRoot").innerHTML, /Cancel request/, "an older request must not reopen the popup");
+});
+
+test("the empty inbox offers People and friend codes until there is a friend to invite", () => {
+  const { app, element } = fixture({ compact: true });
+  app.bind(); app.chooseDrafts(null); app.state.loading = false;
+  app.state.profile = { id: "me", name: "Kai" };
+  const social = { signedIn: true, friendCode: "TC-12345678", friends: [], conversations: [] };
+  app.applySocial(social); app.setView("dms");
+  const inbox = element("#dmSidebarBody");
+  assert.match(inbox.innerHTML, /data-find-people/);
+  assert.match(inbox.innerHTML, /TC-12345678/);
+  assert.doesNotMatch(inbox.innerHTML, /data-new-group/);
+  app.applySocial({ ...social, friends: [{ id: "friend", name: "Mira" }] });
+  assert.match(inbox.innerHTML, /data-new-group/);
+  assert.match(inbox.innerHTML, /data-dm-friend="friend"/);
+  assert.doesNotMatch(inbox.innerHTML, /dm-intro/);
 });
