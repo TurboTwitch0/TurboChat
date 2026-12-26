@@ -1,0 +1,20 @@
+{
+  "name": "TurboChat",
+  "short_name": "TurboChat",
+  "description": "Public rooms, shared music, message search, and voice chat in one place.",
+  "id": "/",
+  "lang": "en",
+  "start_url": "/",
+  "scope": "/",
+  "display": "standalone",
+  "background_color": "#101017",
+  "theme_color": "#101017",
+  "icons": [
+    {
+      "src": "assets/turbochat-icon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "any"
+    }
+  ]
+}

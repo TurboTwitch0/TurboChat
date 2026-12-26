@@ -1,0 +1,44 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="theme-color" content="#0b0d1c">
+  <title>TurboChat — Administration</title>
+  <link rel="icon" type="image/svg+xml" href="assets/turbochat-icon.svg">
+  <link rel="stylesheet" href="styles.css?v=aurora-2">
+  <link rel="stylesheet" href="admin.css?v=4">
+</head>
+<body class="admin-body">
+  <div class="admin-shell">
+    <aside class="admin-sidebar" aria-label="Administration navigation">
+      <div class="admin-brand"><img src="assets/turbochat-mark.svg" alt="" width="24" height="24"><span>TurboChat Admin</span></div>
+      <nav class="admin-nav">
+        <button class="admin-nav-item active" data-section="overview">Overview</button>
+        <button class="admin-nav-item" data-section="users">Users</button>
+        <button class="admin-nav-item" data-section="badges">Trusted badges</button>
+        <button class="admin-nav-item" data-section="servers">Servers</button>
+        <button class="admin-nav-item" data-section="reports">Reports</button>
+        <button class="admin-nav-item" data-section="health">Health</button>
+        <button class="admin-nav-item" data-section="storage">Storage</button>
+        <button class="admin-nav-item" data-section="audit">Audit log</button>
+        <button class="admin-nav-item" data-section="settings">Settings</button>
+      </nav>
+      <div class="admin-sidebar-foot">
+        <button id="adminSignOut" class="admin-link-button">Sign out</button>
+        <a class="admin-link-button" href="index.html">Back to chat</a>
+      </div>
+    </aside>
+    <main class="admin-main">
+      <header class="admin-header">
+        <h1 id="adminTitle">Dashboard overview</h1>
+        <div id="adminStatus" class="admin-status">Checking access…</div>
+      </header>
+      <div id="adminContent" class="admin-content"></div>
+    </main>
+  </div>
+  <div id="adminToast" class="toast" role="status"></div>
+  <div id="adminModalRoot"></div>
+  <script src="admin.js?v=3"></script>
+</body>
+</html>

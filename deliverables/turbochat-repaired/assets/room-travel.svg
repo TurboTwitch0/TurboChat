@@ -1,0 +1,108 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 800 450" role="img" aria-label="A dreamy travel scene with mountains, sea, a hot air balloon and a paper plane">
+  <defs>
+    <linearGradient id="sky" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#0a1f4d"/>
+      <stop offset=".42" stop-color="#1d4f9e"/>
+      <stop offset=".72" stop-color="#f07a6a"/>
+      <stop offset="1" stop-color="#ffc46b"/>
+    </linearGradient>
+    <radialGradient id="sun" cx="50%" cy="50%" r="50%">
+      <stop offset="0" stop-color="#fff3c4"/>
+      <stop offset=".55" stop-color="#ffcf6b" stop-opacity=".8"/>
+      <stop offset="1" stop-color="#ff9a5a" stop-opacity="0"/>
+    </radialGradient>
+    <linearGradient id="sea" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#2fd0c8"/>
+      <stop offset="1" stop-color="#0e5f82"/>
+    </linearGradient>
+    <linearGradient id="mtnFar" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#5b6ce0"/>
+      <stop offset="1" stop-color="#2c3290"/>
+    </linearGradient>
+    <linearGradient id="mtnMid" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#2b3a9e"/>
+      <stop offset="1" stop-color="#141f62"/>
+    </linearGradient>
+    <linearGradient id="balloon" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#ff8ad1"/>
+      <stop offset=".5" stop-color="#ffb86b"/>
+      <stop offset="1" stop-color="#57e0c6"/>
+    </linearGradient>
+  </defs>
+  <rect width="800" height="450" fill="url(#sky)"/>
+  <!-- sun -->
+  <circle cx="560" cy="268" r="120" fill="url(#sun)"/>
+  <circle cx="560" cy="268" r="42" fill="#fff0b8"/>
+  <!-- stars -->
+  <g fill="#fff" opacity=".8">
+    <circle cx="70" cy="58" r="2"/><circle cx="150" cy="96" r="1.5"/><circle cx="250" cy="44" r="1.8"/><circle cx="332" cy="104" r="1.4"/>
+    <circle cx="430" cy="52" r="2"/><circle cx="690" cy="60" r="1.8"/><circle cx="752" cy="112" r="1.5"/><circle cx="36" cy="150" r="1.4"/>
+  </g>
+  <!-- birds -->
+  <g fill="none" stroke="#fff" stroke-opacity=".75" stroke-width="3" stroke-linecap="round">
+    <path d="M300 128c8-8 14-8 20 0 6-8 12-8 20 0"/><path d="M354 98c6-6 10-6 15 0 5-6 9-6 15 0"/><path d="M650 150c6-6 10-6 15 0 5-6 9-6 15 0"/>
+  </g>
+  <!-- clouds -->
+  <g fill="#ffffff" opacity=".22">
+    <ellipse cx="120" cy="180" rx="78" ry="20"/><ellipse cx="176" cy="164" rx="52" ry="20"/><ellipse cx="680" cy="212" rx="66" ry="16"/>
+  </g>
+  <!-- far mountains -->
+  <path d="M0 330l96-96 62 54 84-112 78 90 74-64 96 96 72-78 78 84 90-70 70 96z" fill="url(#mtnFar)"/>
+  <g fill="#ffffff" opacity=".65">
+    <path d="M242 176l20 24-14-4-8 10-8-10-12 4z"/><path d="M392 198l16 20-10-3-7 8-6-8-10 3z"/><path d="M624 230l15 18-9-3-6 7-6-7-9 3z"/>
+  </g>
+  <!-- mid mountains -->
+  <path d="M0 356l112-74 74 42 98-86 104 96 86-58 106 76 96-64 124 74v56H0z" fill="url(#mtnMid)"/>
+  <!-- sea -->
+  <rect x="0" y="352" width="800" height="98" fill="url(#sea)"/>
+  <g fill="#fff" opacity=".35">
+    <ellipse cx="560" cy="376" rx="86" ry="5"/><ellipse cx="560" cy="394" rx="118" ry="6"/><ellipse cx="560" cy="414" rx="150" ry="7"/>
+    <ellipse cx="230" cy="382" rx="52" ry="4"/><ellipse cx="300" cy="408" rx="76" ry="5"/><ellipse cx="716" cy="398" rx="46" ry="4"/>
+  </g>
+  <!-- dotted flight path -->
+  <path d="M96 292C180 180 330 120 468 150c96 22 150 64 236 46" fill="none" stroke="#fff" stroke-opacity=".85" stroke-width="4" stroke-linecap="round" stroke-dasharray="2 14"/>
+  <!-- paper plane -->
+  <g transform="translate(676 186) rotate(-12)">
+    <path d="M0 12L58 0 30 22 26 44 16 24z" fill="#ffffff"/>
+    <path d="M58 0L16 24l10 20z" fill="#cfe6ff"/>
+    <path d="M0 12l26 12" stroke="#9cc4ff" stroke-width="2"/>
+  </g>
+  <!-- hot air balloon -->
+  <g transform="translate(196 74)">
+    <path d="M60 108l10 20h-20z" fill="#ffd27d" opacity=".01"/>
+    <path d="M60 4c38 0 64 30 64 62 0 24-22 40-40 50H36C18 106-4 90-4 66-4 34 22 4 60 4z" fill="url(#balloon)"/>
+    <path d="M60 4c-16 18-22 40-18 62 4 22 12 38 18 50H36C18 106-4 90-4 66-4 34 22 4 60 4z" fill="#ffffff" opacity=".22"/>
+    <path d="M60 4c18 20 24 44 20 66-3 18-12 34-20 46" fill="none" stroke="#ffffff" stroke-opacity=".45" stroke-width="4"/>
+    <path d="M40 118l-6 12M80 118l6 12" stroke="#ffd27d" stroke-width="3"/>
+    <rect x="38" y="130" width="44" height="30" rx="8" fill="#ffd27d"/>
+    <rect x="38" y="138" width="44" height="6" fill="#e08a3c"/>
+  </g>
+  <!-- postcard -->
+  <g transform="translate(604 300) rotate(8)">
+    <rect x="0" y="0" width="150" height="98" rx="12" fill="#fff7ec"/>
+    <rect x="10" y="10" width="130" height="56" rx="7" fill="#37c3c0"/>
+    <circle cx="104" cy="30" r="12" fill="#ffd27d"/>
+    <path d="M10 66l34-36 26 24 22-18 48 38v0H10z" fill="#1d4f9e"/>
+    <path d="M10 66l34-36 26 24 22-18 12 10-56 14z" fill="#5b6ce0" opacity=".8"/>
+    <rect x="96" y="74" width="44" height="4" rx="2" fill="#c8b8a6"/><rect x="96" y="84" width="28" height="4" rx="2" fill="#c8b8a6"/>
+    <circle cx="134" cy="16" r="7" fill="#ff7f9f"/>
+  </g>
+  <!-- postcard two -->
+  <g transform="translate(78 310) rotate(-9)">
+    <rect x="0" y="0" width="118" height="78" rx="10" fill="#fff7ec"/>
+    <rect x="8" y="8" width="102" height="44" rx="6" fill="#ffb86b"/>
+    <circle cx="34" cy="28" r="10" fill="#fff0b8"/>
+    <path d="M8 52l26-22 20 16 18-14 38 28v0H8z" fill="#b4406f"/>
+    <rect x="74" y="60" width="34" height="4" rx="2" fill="#c8b8a6"/>
+  </g>
+  <!-- palm silhouettes -->
+  <g fill="#0c1c44">
+    <path d="M40 450c4-70 18-120 30-158 4-12 14-12 16 0-10 44-18 96-20 158z"/>
+    <path d="M72 300c-34-26-66-20-86 4 28-6 52 0 70 18 14-12 24-14 34-8-4-8-10-12-18-14z"/>
+    <path d="M76 300c22-30 56-34 86-18-26 2-46 14-60 30-14-10-24-12-34-8z"/>
+    <path d="M76 298c-4-30 12-54 38-64-14 20-20 42-22 62z"/>
+    <path d="M766 450c-4-62-16-108-28-142-4-10-14-10-16 0 10 40 18 86 20 142z"/>
+    <path d="M736 308c30-22 60-18 78 2-26-4-48 2-64 18-12-10-20-12-28-8 4-6 8-10 14-12z"/>
+    <path d="M734 308c-20-26-50-30-78-16 24 2 42 12 54 26 12-8 22-10 32-6z"/>
+  </g>
+</svg>

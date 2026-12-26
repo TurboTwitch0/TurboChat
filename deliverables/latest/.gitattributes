@@ -1,0 +1,4 @@
+TurboChat-25ed7f4.patch -text -diff linguist-generated=true
+TurboChat-screens.html -text -diff linguist-generated=true
+CHECKS.md text eol=lf
+SHA256SUMS.txt text eol=lf
