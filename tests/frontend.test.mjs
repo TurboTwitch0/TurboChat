@@ -2649,6 +2649,38 @@ test("Explore opens five real rooms and swiping previews the right voice destina
   assert.match(element("#spaceList").innerHTML, /data-channel="global" aria-current="true"/);
 });
 
+test("Explore consumes horizontal swipes without capturing vertical scroll, pinch, taps or buttons", () => {
+  const { app, element } = fixture(); app.bind();
+  const stage = element("#roomShowcase");
+  const start = (button = false) => stage.onpointerdown({
+    pointerType: "touch", pointerId: 6, isPrimary: true, clientX: 120, clientY: 90,
+    target: { closest: () => button }
+  });
+  const move = (x, y, options = {}) => {
+    let prevented = false;
+    stage.dispatchEvent({
+      type: "touchmove", cancelable: true, touches: [{ clientX: x, clientY: y }],
+      preventDefault() { prevented = true; }, ...options
+    });
+    return prevented;
+  };
+  start();
+  assert.equal(move(117, 90), false, "small tap movements remain native");
+  assert.equal(move(105, 35), false, "a vertical swipe can scroll the page");
+  assert.equal(move(35, 90, { touches: [{ clientX: 35, clientY: 90 }, { clientX: 190, clientY: 90 }] }), false);
+  assert.equal(move(35, 90, { cancelable: false }), false);
+  stage.onpointercancel();
+  assert.equal(move(35, 90), false);
+  start(true); assert.equal(move(35, 90), false);
+  start(); assert.equal(move(94, 92), true, "prevent a native fling before the room switch");
+  stage.onpointerup({ clientX: 94, clientY: 92, pointerId: 6 });
+  assert.equal(element("#showcaseOpen").dataset.channel, "global", "a short movement should not change rooms");
+  start(); assert.equal(move(35, 93), true);
+  stage.onpointerup({ clientX: 35, clientY: 93, pointerId: 6 });
+  assert.equal(element("#showcaseOpen").dataset.channel, "music");
+  assert.equal(move(35, 93), false);
+});
+
 test("the conversation finder offers destinations immediately and handles keyboard navigation", () => {
   const { app, element, requests } = fixture();
   app.bind(); app.state.active = "travel"; element("#searchOpen").onclick();

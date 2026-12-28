@@ -2198,17 +2198,24 @@
     const showcase = $("#roomShowcase");
     showcase.onkeydown = showcaseKeydown;
     let previewTouch = null;
+    const horizontalSwipe = (start, point, threshold) =>
+      Math.abs(point.clientX - start.x) > Math.max(threshold, Math.abs(point.clientY - start.y) * 1.5);
     showcase.onpointerdown = event => {
       previewTouch = event.pointerType === "touch" && event.isPrimary && !event.target.closest("button")
         ? { x: event.clientX, y: event.clientY, id: event.pointerId } : null;
     };
+    // A native horizontal fling can consume the next tap on the phone tabs.
+    // Claim only deliberate one-finger horizontal movement on the artwork.
+    showcase.addEventListener("touchmove", event => {
+      if (!previewTouch || !event.cancelable || event.touches.length !== 1) return;
+      if (horizontalSwipe(previewTouch, event.touches[0], 8)) event.preventDefault();
+    }, { passive: false });
     showcase.onpointercancel = () => { previewTouch = null; };
     showcase.onpointerup = event => {
       const start = previewTouch;
       previewTouch = null;
-      if (!start || event.pointerId !== start.id) return;
-      const dx = event.clientX - start.x, dy = event.clientY - start.y;
-      if (Math.abs(dx) > Math.max(48, Math.abs(dy) * 1.5)) selectShowcase(showcaseIndex + (dx < 0 ? 1 : -1));
+      if (!start || event.pointerId !== start.id || !horizontalSwipe(start, event, 48)) return;
+      selectShowcase(showcaseIndex + (event.clientX < start.x ? 1 : -1));
     };
     renderHomeRooms();
     renderShowcase();
