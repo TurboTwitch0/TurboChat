@@ -319,6 +319,48 @@ test("guest private servers survive bootstrap and remain inaccessible to other g
   assert.equal((await request(`/api/messages?channel=${channel}&guestId=${credentials.guestId}`)).status, 200);
 });
 
+test("local hosting serves artwork, fonts and seekable audio while keeping non-public files private", async t => {
+  const work = path.resolve(repo, "..", "auth-test-work");
+  await mkdir(work, { recursive: true });
+  const dataDir = await mkdtemp(path.join(work, "static-"));
+  t.after(() => rm(dataDir, { recursive: true, force: true }));
+  const listener = createServer();
+  listener.listen(0, "127.0.0.1"); await once(listener, "listening");
+  const port = listener.address().port; await new Promise(resolve => listener.close(resolve));
+  const child = spawn(process.execPath, ["server.js"], {
+    cwd: repo, env: { ...process.env, PORT: String(port), ORBIT_DATA_DIR: dataDir }, stdio: ["ignore", "pipe", "pipe"]
+  });
+  t.after(async () => {
+    if (child.exitCode === null && child.signalCode === null) {
+      const exited = once(child, "exit"); child.kill(); await exited;
+    }
+  });
+  await Promise.race([once(child.stdout, "data"), once(child, "exit").then(([code]) => { throw new Error(`Server exited ${code}`); })]);
+  const request = (url, options) => fetch(`http://127.0.0.1:${port}${url}`, options);
+  for (const [asset, type] of [["/", "text/html"], ["/assets/orbit-home.webp", "image/webp"], ["/assets/dm-sans-latin.woff2", "font/woff2"]]) {
+    const response = await request(asset, { method: "HEAD" });
+    assert.equal(response.status, 200);
+    assert.equal(response.headers.get("Content-Type").split(";")[0], type);
+  }
+  for (const url of ["/data/orbit.json", "/server.js", "/package.json", "/tests/frontend.test.mjs", "/assets/.env"]) {
+    assert.equal((await request(url, { method: "HEAD" })).status, 404);
+  }
+  const audio = "/media/midnight-arcade.wav";
+  const contents = await readFile(path.join(repo, audio)), size = contents.length;
+  const full = await request(audio, { method: "HEAD" });
+  assert.equal(full.headers.get("Accept-Ranges"), "bytes");
+  assert.equal(Number(full.headers.get("Content-Length")), size);
+  for (const [range, start, end] of [["0-15", 0, 15], ["-16", size - 16, size - 1], [`${size - 20}-`, size - 20, size - 1]]) {
+    const response = await request(audio, { headers: { Range: `bytes=${range}` } });
+    assert.equal(response.status, 206);
+    assert.equal(response.headers.get("Content-Range"), `bytes ${start}-${end}/${size}`);
+    assert.deepEqual(Buffer.from(await response.arrayBuffer()), contents.subarray(start, end + 1));
+  }
+  const pastEnd = await request(audio, { headers: { Range: `bytes=${size}-` } });
+  assert.equal(pastEnd.status, 416);
+  assert.equal(pastEnd.headers.get("Content-Range"), `bytes */${size}`);
+});
+
 test("local sessions survive a server restart and stay revoked after a second restart", async () => {
   const work = path.resolve(repo, "..", "auth-test-work");
   await mkdir(work, { recursive: true });
