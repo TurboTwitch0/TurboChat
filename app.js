@@ -36,7 +36,7 @@
   };
   const savedRoom = typeof saved.active === "string" ? saved.active : "";
   const savedVoiceRoom = savedRoom.startsWith("voice-") ? savedRoom : "";
-  const state = { guest, profile: null, active: savedVoiceRoom ? "global" : savedRoom || "global", view: ["discover", "chat", "people", "voice"].includes(saved.view) ? saved.view : "discover", loading: true, channelErrors: {}, rooms: [], parties: [], servers: [], messages: {}, music: null, members: [], registered: 1428, goal: 1500, followingRooms: Array.isArray(saved.followingRooms) ? saved.followingRooms : [], connected: false, stream: null, peerId: crypto.randomUUID(), voiceRoom: "", joiningVoice: false, voiceMembers: [], muted: false, deafened: false, voiceError: "", voiceMobileOpen: false };
+  const state = { guest, profile: null, active: savedVoiceRoom ? "global" : savedRoom || "global", view: ["discover", "chat", "people", "voice"].includes(saved.view) ? saved.view : "discover", loading: true, channelErrors: {}, rooms: [], parties: [], servers: [], messages: {}, music: null, members: [], followingRooms: Array.isArray(saved.followingRooms) ? saved.followingRooms : [], connected: false, stream: null, peerId: crypto.randomUUID(), voiceRoom: "", joiningVoice: false, voiceMembers: [], muted: false, deafened: false, voiceError: "", voiceMobileOpen: false };
   const loadingChannels = new Set();
   let showcaseIndex = 0;
   // Keep room symbols consistent in navigation, the header, and Explore.
@@ -71,14 +71,24 @@
   };
   const artFor = id => Object.hasOwn(roomNotes, id) ? id : "";
   function renderHomeRooms() {
-    $("#homeRooms").innerHTML = defaultRooms.map(({ id, name }) => `
+    $("#homeRooms").innerHTML = defaultRooms.map(({ id, name }) => {
+      const card = `
       <button type="button" class="home-room" data-channel="${id}" data-scene="${id}">
         <span class="art-frame" aria-hidden="true"><span class="scene-art"></span></span>
         <span class="home-symbol">${symbol(id)}</span>
         <span class="room-name">${esc(name)}</span><span class="room-blurb" id="homeNote-${id}">${esc(roomNotes[id][3])}</span>
         <span class="home-badges" id="homeBadges-${id}"></span>
         <span class="room-arrow">${symbol("arrow")}</span>
-      </button>`).join("");
+      </button>`;
+      if (id !== "music") return card;
+      return `<div class="home-music">${card}
+        <button type="button" id="playHomeMusic" class="hidden paused" aria-label="Play music" aria-controls="musicPlayer">
+          <svg aria-hidden="true" class="tc-icon pause-symbol" viewBox="0 0 24 24"><path d="M9 5v14M15 5v14"/></svg>
+          <svg aria-hidden="true" class="tc-icon play-symbol" viewBox="0 0 24 24"><path d="m7.5 5 11 7-11 7z"/></svg>
+        </button>
+      </div>`;
+    }).join("");
+    $("#playHomeMusic").onclick = toggleMusic;
   }
   function renderShowcase() {
     const current = defaultRooms[showcaseIndex];
@@ -179,7 +189,7 @@
   state.cleanupSupport = false;
   let worldHistoryReset = saved.worldHistoryReset && Number.isFinite(saved.worldHistoryReset.through) && Array.isArray(saved.worldHistoryReset.ids) ? saved.worldHistoryReset : null;
   let worldHistoryInitialized = saved.worldHistoryInitialized === true || !!worldHistoryReset;
-  const messageFollow = { room: null, pinned: true, generation: 0, adjusting: false, frame: null, anchor: null };
+  const messageFollow = { room: null, pinned: true, generation: 0, adjusting: false, frame: null, anchor: null, newMessages: 0 };
   let identityVersion = 0, modalGeneration = 0, navigationGeneration = 0, modalOpener = null, pollingHasSnapshot = false, refreshDirectory = null;
   // Keep newly created party invites recoverable only for this account or guest session.
   const createdPartyInvites = new Map();
@@ -258,7 +268,11 @@
     const feed = $("#messages"), article = anchor.id && [...(feed.querySelectorAll?.("[data-message-id]") || [])].find(item => item.dataset.messageId === anchor.id);
     feed.scrollTop = article ? feed.scrollTop + article.getBoundingClientRect().top - feed.getBoundingClientRect().top - anchor.offset : anchor.top;
   }
-  function updateJumpLatest() { $("#jumpLatest").classList.toggle("hidden", messageFollow.pinned || state.view !== "chat"); }
+  function updateJumpLatest() {
+    const button = $("#jumpLatest"), count = messageFollow.newMessages;
+    button.classList.toggle("hidden", messageFollow.pinned || state.view !== "chat");
+    button.textContent = count ? `${count > 99 ? "99+" : count} new ${count === 1 ? "message" : "messages"} ↓` : "Jump to latest ↓";
+  }
   function cancelBottomScroll() {
     messageFollow.generation++;
     if (messageFollow.frame !== null) cancelAnimationFrame(messageFollow.frame);
@@ -281,10 +295,10 @@
     settle(2);
   }
   function scrollToLatest(force = true) {
-    if (force) { messageFollow.pinned = true; messageFollow.anchor = null; }
+    if (force) { messageFollow.pinned = true; messageFollow.anchor = null; messageFollow.newMessages = 0; }
     updateJumpLatest(); scheduleBottomScroll();
   }
-  function enterMessageRoom(id) { cancelBottomScroll(); messageFollow.room = id; messageFollow.pinned = true; messageFollow.anchor = null; updateJumpLatest(); }
+  function enterMessageRoom(id) { cancelBottomScroll(); messageFollow.room = id; messageFollow.pinned = true; messageFollow.anchor = null; messageFollow.newMessages = 0; updateJumpLatest(); }
   function handleFeedScroll() {
     if (messageFollow.adjusting || state.view !== "chat") return;
     const feed = $("#messages"), atBottom = feed.scrollHeight - feed.clientHeight - feed.scrollTop <= 4;
@@ -337,9 +351,9 @@
     if (!state.replySupport) return toast("Quoted replies are not available on this server yet. You can still send regular messages.");
     const item = visibleMessages(state.active).find(message => message.id === id && !message.pending && !message.failed);
     const reply = replySnapshot(item); if (!reply) return;
-    replyDrafts[state.active] = reply; save(); renderReplyPreview(); $("#messageInput").focus();
+    replyDrafts[state.active] = reply; save(); renderReplyPreview(); renderRoomList(); $("#messageInput").focus();
   }
-  function cancelReply() { if (!draftsResolved) return; delete replyDrafts[state.active]; save(); updateComposer(); $("#messageInput").focus(); }
+  function cancelReply() { if (!draftsResolved) return; delete replyDrafts[state.active]; save(); updateComposer(); renderRoomList(); $("#messageInput").focus(); }
   function jumpToMessage(id) {
     const target = [...$("#messages").querySelectorAll("[data-message-id]")].find(item => item.dataset.messageId === id);
     if (!target) {
@@ -357,9 +371,9 @@
       if (value || Object.hasOwn(waitingDrafts, state.active)) waitingDrafts[state.active] = value;
       updateComposer(); return;
     }
-    const hadDraft = draftBadge(state.active);
+    const hadDraft = hasDraft(state.active);
     if (value) drafts[state.active] = value; else delete drafts[state.active]; save(); updateComposer();
-    if (hadDraft !== draftBadge(state.active)) renderRoomList();
+    if (hadDraft !== hasDraft(state.active)) renderRoomList();
   }
   function restoreDraft() {
     const book = draftsResolved ? drafts : waitingDrafts;
@@ -409,13 +423,43 @@
     for (const key of ["channel", "serverInvite", "addChannel"]) if (data[key] !== undefined) return { key, value: data[key] };
     return null;
   }
+  function hasDraft(channel) {
+    return draftsResolved && ((typeof drafts[channel] === "string" && !!drafts[channel].trim()) || !!replySnapshot(replyDrafts[channel]));
+  }
   function draftBadge(channel) {
-    const hasDraft = draftsResolved && typeof drafts[channel] === "string" && !!drafts[channel].trim();
-    return hasDraft ? `<em class="draft-mark" title="Draft saved" aria-label="Draft saved">${symbol("edit")}</em>` : "";
+    return hasDraft(channel) ? `<em class="draft-mark" title="Draft saved" aria-label="Draft saved">${symbol("edit")}</em>` : "";
   }
   function roomIndicators(id) {
     const badges = draftBadge(id) + unreadBadge(id);
     return badges ? `<small class="space-indicators">${badges}</small>` : "";
+  }
+  // Summaries only use confirmed public messages already visible to this viewer.
+  // Never load history or put unfinished messages into a preview.
+  function latestPublicMessage(id) {
+    if (!artFor(id)) return;
+    return visibleMessages(id).findLast(item => !item.pending && !item.failed && !item.deleted && item.text);
+  }
+  function updateRoomNote(id) {
+    const note = $(`#homeNote-${id}`);
+    if (!note) return;
+    const track = id === "music" && state.music?.title;
+    const recent = state.unread[id] && latestPublicMessage(id);
+    const resume = id !== "music" && hasDraft(id);
+    const text = track ? `♫ ${track}` : recent ? `New from ${recent.user || "Guest"}` :
+      resume ? "Continue draft" : roomNotes[id][3];
+    if (note.textContent !== text) note.textContent = text;
+    note.classList.toggle("playing", !!track);
+    note.classList.toggle("has-update", !track && (!!recent || resume));
+    note.title = track || (recent ? text : "");
+  }
+  function roomSummary(item) {
+    if (item.type === "voice") return "Voice";
+    if (item.type === "party") return "Private chat";
+    if (item.serverId) return "Text channel";
+    if (item.id === "music" && state.music?.title) return `♫ ${state.music.title}`;
+    const latest = latestPublicMessage(item.id);
+    if (latest) return `${latest.user || "Guest"} · ${String(latest.text).replace(/\s+/g, " ").slice(0, 88)}`;
+    return roomNotes[item.id]?.[3] || item.topic || "Public chat";
   }
   function renderRoomList() {
     const rooms = allRooms();
@@ -446,6 +490,7 @@
       const badges = $(`#homeBadges-${id}`);
       const content = draftBadge(id) + unreadBadge(id);
       if (badges && badges.innerHTML !== content) badges.innerHTML = content;
+      updateRoomNote(id);
     }
     renderVoiceRooms();
     const unread = [...new Set(rooms.map(item => item.id))].reduce((total, id) => total + (state.unread[id] || 0), 0);
@@ -575,7 +620,11 @@
       else { restoreReadingAnchor(anchor); messageFollow.anchor = anchor; messageFollow.adjusting = false; updateJumpLatest(); }
     };
     const channelInfo = info[state.active] || [current.name, current.topic || "Come in and say hello.", current.emoji || "✦", current.topic || "A friendly space for good conversation."];
-    renderHeader(); $("#topicText").textContent = state.active === "music" ? "Share a song with the room." : channelInfo[3];
+    renderHeader();
+    // Keep an illustration in a populated conversation without taking space from the music player.
+    $("#topicStrip").dataset.scene = items.length && state.active !== "music" ? artFor(state.active) : "";
+    $("#topicText").textContent = state.active === "music" ? "Share a song with the room." : channelInfo[3];
+    $("#messageInput").placeholder = `Message ${channelInfo[0]}…`;
     const isFollowing = state.followingRooms.includes(state.active);
     $("#followButton").textContent = isFollowing ? "✓ Following" : "✧ Follow";
     $("#followButton").classList.toggle("following", isFollowing);
@@ -644,13 +693,22 @@
     const merged = [...byId.values()].sort(messageOrder).slice(-250);
     const changed = merged.length !== existing.length || merged.some((item, i) => item.id !== existing[i]?.id || JSON.stringify(item.reactions || {}) !== JSON.stringify(existing[i]?.reactions || {}) || item.pending !== existing[i]?.pending);
     state.messages[channel] = merged;
+    // A room can receive history or live messages while the directory is
+    // covering the current conversation, without changing an unread badge.
+    if (changed && refreshDirectory && artFor(channel)) refreshDirectory();
     return changed;
   }
   function addMessage(channel, item, notifyUnread = true) {
     const existing = state.messages[channel] || [], isNew = !existing.some(message => message.id === item.id);
     const ownMessage = (item.userId && item.userId === state.profile?.id) || existing.some(message => ((message.pending || message.failed) && sameDelivery(message, item)) || (message.pending && message.user === item.user && message.text === item.text));
     const changed = mergeMessages(channel, [item]);
-    if (notifyUnread && isNew && !ownMessage && (state.active !== channel || state.view !== "chat")) { state.unread[channel] = (state.unread[channel] || 0) + 1; renderRoomList(); }
+    if (notifyUnread && isNew && !ownMessage && visibleMessages(channel, [item]).length) {
+      if (state.active !== channel || state.view !== "chat") {
+        state.unread[channel] = (state.unread[channel] || 0) + 1; renderRoomList();
+      } else if (!messageFollow.pinned && messageFollow.room === channel) {
+        messageFollow.newMessages++;
+      }
+    }
     if (changed && state.active === channel) renderMessages();
   }
   function toggleFollow(id = state.active) {
@@ -685,7 +743,7 @@
     }
     if (version !== identityVersion) return;
     state.loading = false; delete state.channelErrors[channel]; initializeWorldHistory(channel);
-    state.rooms = data.rooms || []; state.parties = data.parties || []; state.servers = [...new Map((data.servers || []).map(server => [server.id, server])).values()]; mergeMessages(channel, data.messages || []); state.members = data.members || []; state.registered = Number(data.registeredCount) || 1428; state.goal = Number(data.memberGoal) || 1500; state.replySupport = data.features?.messageReplies === true; state.deliverySupport = data.features?.messageDeliveryIds === true; state.cleanupSupport = data.features?.safeSelfCleanup === true; renderRoomList(); renderMessages(); renderMembers(); updateMusic(data.music || null); restoreDraft();
+    state.rooms = data.rooms || []; state.parties = data.parties || []; state.servers = [...new Map((data.servers || []).map(server => [server.id, server])).values()]; mergeMessages(channel, data.messages || []); state.members = data.members || []; state.replySupport = data.features?.messageReplies === true; state.deliverySupport = data.features?.messageDeliveryIds === true; state.cleanupSupport = data.features?.safeSelfCleanup === true; renderRoomList(); renderMessages(); renderMembers(); updateMusic(data.music || null); restoreDraft();
   }
   function connectLive() {
     state.stream?.close();
@@ -707,7 +765,7 @@
           if (state.active === data.channel) renderMessages();
         }
       }
-      if (data.type === "presence") { state.members = data.members || []; state.registered = Number(data.registeredCount) || 1428; renderMembers(); }
+      if (data.type === "presence") { state.members = data.members || []; renderMembers(); }
       if (data.type === "room" && data.room?.type !== "party" && !state.rooms.some(r => r.id === data.room.id)) { state.rooms.unshift(data.room); renderRoomList(); }
       if (data.type === "server" && data.server) { const index = state.servers.findIndex(server => server.id === data.server.id); if (index < 0) state.servers.unshift(data.server); else state.servers[index] = data.server; renderRoomList(); }
       if (data.type === "music") updateMusic(data.track);
@@ -741,7 +799,7 @@
       if (state.voiceRoom) await refreshVoicePresence();
       if (version !== identityVersion) return;
       const presenceChanged = JSON.stringify(state.members) !== JSON.stringify(result.members || []);
-      state.members = result.members || []; state.registered = Number(result.registeredCount) || state.registered; if (presenceChanged) renderMembers();
+      state.members = result.members || []; if (presenceChanged) renderMembers();
       if (Date.now() - lastMessageSync > 4500) {
         const channel = state.active;
         const latest = await api(`/api/messages?channel=${encodeURIComponent(channel)}&guestId=${encodeURIComponent(state.guest.id)}`);
@@ -793,7 +851,7 @@
   function closeModal() { if (accountBusy) return; modalGeneration++; refreshDirectory = null; $("#modalRoot").innerHTML = ""; $(".app-shell").inert = false; $("#mobileVoice").inert = false; if (modalOpener?.isConnected) modalOpener.focus(); modalOpener = null; }
   function openRoomDirectory() {
     if (accountBusy) return;
-    const filters = [["all", "All rooms"], ["unread", "Unread"], ["following", "Following"]];
+    const filters = [["all", "All rooms"], ["unread", "Unread"], ["drafts", "Drafts"], ["following", "Following"]];
     modal("Rooms", "Open a conversation or a voice room.", `
       <div class="room-directory">
         <div class="directory-toolbar">
@@ -803,20 +861,26 @@
         <div id="roomDirectoryFilters" class="directory-filters" role="group" aria-label="Show rooms">
           ${filters.map(([id, label]) => `<button type="button" class="directory-filter" data-directory-filter="${id}" aria-pressed="${id === "all"}">${label}</button>`).join("")}
         </div>
-        <p id="roomDirectoryStatus" class="directory-status" role="status"></p>
+        <div class="directory-actions-row">
+          <p id="roomDirectoryStatus" class="directory-status" role="status"></p>
+          <button type="button" id="directoryReadAll" class="directory-read-all hidden">Mark all read</button>
+        </div>
         <div id="roomDirectoryResults"></div>
       </div>`,
     window.matchMedia?.("(max-width: 760px)").matches ? '[data-directory-filter="all"]' : "#roomDirectorySearch");
 
     const input = $("#roomDirectorySearch"), results = $("#roomDirectoryResults"), buttons = $("#roomDirectoryFilters");
+    const readAll = $("#directoryReadAll");
     let mode = "all", previousMarkup = "", matches = [];
     const render = () => {
       const term = input.value.trim().toLowerCase();
       const available = [...new Map(allRooms().map(item => [item.id, item])).values()];
+      readAll.classList.toggle("hidden", !available.some(item => state.unread[item.id]));
       matches = available.filter(item => {
         if (mode === "unread" && !state.unread[item.id]) return false;
+        if (mode === "drafts" && (item.type === "voice" || !hasDraft(item.id))) return false;
         if (mode === "following" && !state.followingRooms.includes(item.id)) return false;
-        return !term || [item.name, item.serverName, item.topic].some(value => String(value || "").toLowerCase().includes(term));
+        return !term || [item.name, item.serverName, item.topic, roomNotes[item.id]?.[3], artFor(item.id)].some(value => String(value || "").toLowerCase().includes(term));
       });
       for (const button of buttons.querySelectorAll("[data-directory-filter]")) {
         const selected = button.dataset.directoryFilter === mode;
@@ -839,22 +903,30 @@
       };
       const roomRow = item => {
         const voice = item.type === "voice";
-        const current = voice ? state.view === "voice" && (state.voiceSelection || state.voiceRoom) === item.id : state.active === item.id;
+        const current = voice ? state.view === "voice" && (state.voiceSelection || state.voiceRoom) === item.id : state.view === "chat" && state.active === item.id;
         const following = state.followingRooms.includes(item.id);
-        const details = voice ? "Voice" : item.type === "party" ? "Private chat" : item.serverId ? "Text channel" : "Public chat";
+        const scene = artFor(item.id);
+        const icon = scene ? '<span class="art-frame"><span class="scene-art"></span></span>' : symbol(voice ? "voice" : "", item.emoji || "#");
+        const details = hasDraft(item.id) && !voice ? "Continue draft" : roomSummary(item);
         const follow = voice ? "" : `<button type="button" class="directory-follow" data-directory-follow="${esc(item.id)}" aria-pressed="${following}" aria-label="Follow ${esc(item.name)}" title="${following ? "Unfollow" : "Follow"} ${esc(item.name)}">${following ? "★" : "☆"}</button>`;
-        return `<div class="directory-entry"><button type="button" class="directory-row" data-directory-room="${esc(item.id)}"${current ? ' aria-current="true"' : ""}><span class="directory-glyph" aria-hidden="true">${esc(item.emoji || "#")}</span><span class="directory-name"><b>${esc(item.name)}</b><small class="directory-meta">${details}${following ? " · Following" : ""}</small></span>${unreadBadge(item.id)}<span class="directory-arrow" aria-hidden="true">›</span></button>${follow}</div>`;
+        return `<div class="directory-entry"><button type="button" class="directory-row" data-scene="${scene}" data-directory-room="${esc(item.id)}"${current ? ' aria-current="true"' : ""}>
+          <span class="directory-glyph" aria-hidden="true">${icon}</span>
+          <span class="directory-name"><b>${esc(item.name)}</b><small class="directory-meta">${esc(details)}${following ? " · Following" : ""}</small></span>
+          ${roomIndicators(item.id)}<span class="directory-arrow" aria-hidden="true">›</span>
+        </button>${follow}</div>`;
       };
-      const empty = term ? "No matching rooms." : mode === "unread" ? "You’re caught up." : "Star a room to add it to Following.";
+      const empty = term ? "No matching rooms." : mode === "unread" ? "You’re caught up." :
+        mode === "drafts" ? "Unsent messages and replies will appear here." : "Star a room to add it to Following.";
       const markup = matches.length ? [...groups].map(([key, items]) => section(key, items)).join("") : `<p class="directory-empty">${empty}</p>`;
       if (markup !== previousMarkup) {
         const focused = document.activeElement;
-        const focusedControl = Object.entries(focused?.dataset || {}).find(([key]) => key === "directoryRoom" || key === "directoryFollow");
+        const focusedControl = results.contains(focused) && Object.entries(focused?.dataset || {}).find(([key]) =>
+          ["directoryRoom", "directoryFollow", "serverInvite", "addChannel"].includes(key));
         results.innerHTML = markup;
         previousMarkup = markup;
         if (focusedControl) {
           const [key, id] = focusedControl;
-          const replacement = [...results.querySelectorAll("[data-directory-room], [data-directory-follow]")].find(button => button.dataset[key] === id);
+          const replacement = [...results.querySelectorAll("button")].find(button => button.dataset[key] === id);
           // When a room is unfollowed in the Following filter, keep the user in the results controls.
           (replacement || buttons.querySelector(".active") || input).focus({ preventScroll: true });
         }
@@ -865,8 +937,24 @@
     };
     input.oninput = render;
     input.onkeydown = event => {
-      if (event.key !== "Enter" || event.isComposing || matches.length !== 1) return;
-      event.preventDefault(); openDirectoryRoom(matches[0].id);
+      if (event.isComposing || !matches.length || event.altKey || event.metaKey || event.ctrlKey || event.shiftKey) return;
+      if (event.key === "Enter" && matches.length === 1) {
+        event.preventDefault(); openDirectoryRoom(matches[0].id);
+      } else if (event.key === "ArrowDown" || event.key === "ArrowUp") {
+        event.preventDefault();
+        const rows = results.querySelectorAll("[data-directory-room]");
+        rows[event.key === "ArrowDown" ? 0 : rows.length - 1]?.focus();
+      }
+    };
+    results.onkeydown = event => {
+      if (event.isComposing || event.altKey || event.metaKey || event.ctrlKey || event.shiftKey) return;
+      if (!["ArrowUp", "ArrowDown", "Home", "End"].includes(event.key)) return;
+      const rows = [...results.querySelectorAll("[data-directory-room]")];
+      const index = rows.indexOf(event.target);
+      if (index < 0) return;
+      event.preventDefault();
+      const next = { ArrowUp: index - 1, ArrowDown: index + 1, Home: 0, End: rows.length - 1 };
+      (rows[next[event.key]] || input).focus();
     };
     buttons.onclick = event => {
       const next = event.target.closest("[data-directory-filter]")?.dataset.directoryFilter;
@@ -874,6 +962,12 @@
       mode = next; render();
     };
     $("#directoryCreate").onclick = createRoomMenu;
+    readAll.onclick = () => {
+      for (const { id } of allRooms()) delete state.unread[id];
+      renderRoomList();
+      (buttons.querySelector(".active") || input).focus({ preventScroll: true });
+      toast("All rooms marked as read.");
+    };
     refreshDirectory = render;
     render();
   }
@@ -1174,6 +1268,7 @@
     if (state.voiceRoom || state.joiningVoice) await leaveVoice(true);
     if (version !== identityVersion) return false;
     state.profile = profile; state.voiceSelection = ""; if (resetChannel) state.active = "global"; chooseDrafts(profile);
+    enterMessageRoom(state.active);
     state.messages = {}; state.parties = []; state.servers = []; state.members = []; state.unread = {}; lastEventSeq = 0; lastHeartbeat = 0; lastMessageSync = 0;
     state.loading = true; setConnected(false, "Loading conversations…");
     updateIdentity(); renderRoomList(); renderMessages(); renderMembers();
@@ -1227,6 +1322,110 @@
     ["orbit", "Slow Orbit", "Ambient pop · 82 BPM", "slow-orbit.wav"]
   ];
   let displayedMusicDetails, displayedMusicPlayer;
+  let sharedAudio = null, musicStarted = false;
+  const canSeekAudio = audio => Number.isFinite(audio.duration) && audio.duration > 0 && audio.seekable.length > 0;
+  function syncMusicTime() {
+    if (!sharedAudio || !musicStarted) return;
+    const { currentTime, duration } = sharedAudio;
+    const canSeek = canSeekAudio(sharedAudio);
+    const timestamp = seconds => `${Math.floor(seconds / 60)}:${String(Math.floor(seconds % 60)).padStart(2, "0")}`;
+    const slider = $("#musicDockSeek");
+    slider.disabled = !canSeek;
+    const elapsed = timestamp(currentTime);
+    $("#musicDockTime").textContent = elapsed;
+    if (canSeek) {
+      slider.max = String(duration);
+      slider.value = String(currentTime);
+      slider.setAttribute("aria-valuetext", `${elapsed} of ${timestamp(duration)}`);
+    } else {
+      slider.value = "0";
+      slider.removeAttribute("aria-valuetext");
+    }
+    $("#musicDockProgress").style.transform = `scaleX(${canSeek ? Math.min(1, currentTime / duration) : 0})`;
+  }
+  function renderMusicDock() {
+    const dock = $("#musicDock");
+    const inRoom = state.view === "chat" && state.active === "music";
+    if (inRoom && sharedAudio?.preload === "none") sharedAudio.preload = "metadata";
+    const paused = !sharedAudio || sharedAudio.paused;
+    const title = state.music?.title || "Shared track";
+    const home = $("#playHomeMusic");
+    home.classList.toggle("hidden", !sharedAudio);
+    home.classList.toggle("paused", paused);
+    home.title = `${paused ? "Play" : "Pause"} ${title}`;
+    home.setAttribute("aria-label", home.title);
+    const show = !!sharedAudio && musicStarted && !inRoom;
+    dock.classList.toggle("hidden", !show);
+    if (!show) return;
+    const action = paused ? "Resume music" : "Pause music";
+    dock.classList.toggle("paused", paused);
+    $("#musicDockTitle").textContent = title;
+    $("#musicDockStatus").textContent = paused ? "Paused" : "Now playing";
+    $("#musicDockOpen").setAttribute("aria-label", `Open Now Playing · ${title}`);
+    $("#musicDockOpen").title = title;
+    $("#musicDockToggle").setAttribute("aria-label", action);
+    $("#musicDockToggle").title = action;
+    syncMusicTime();
+  }
+  async function toggleMusic() {
+    const audio = sharedAudio;
+    if (!audio) return;
+    if (!audio.paused) return audio.pause();
+    try { await audio.play(); }
+    catch (error) {
+      if (audio === sharedAudio && error.name !== "AbortError") toast("Couldn’t play this track. Open Now Playing to choose another.");
+    }
+  }
+  function trackPlayback(audio) {
+    // The compact controls use the room's audio element, so the playhead,
+    // volume and buffered audio survive navigation. Ignore a replaced track.
+    sharedAudio = audio;
+    musicStarted = false;
+    $("#musicDockProgress").style.transform = "scaleX(0)";
+    if (!audio) return;
+    for (const type of ["play", "pause", "ended", "error"]) {
+      audio.addEventListener(type, () => {
+        if (audio !== sharedAudio) return;
+        if (type === "play" && !audio.paused) musicStarted = true;
+        if (type === "ended" || type === "error") musicStarted = false;
+        renderMusicDock();
+      });
+    }
+    for (const type of ["timeupdate", "durationchange", "progress"]) {
+      audio.addEventListener(type, () => { if (audio === sharedAudio) syncMusicTime(); });
+    }
+  }
+  function initMusicDock() {
+    const dock = $("#musicDock");
+    const desktop = window.matchMedia?.("(min-width: 1101px)");
+    const place = () => {
+      const anchor = $(desktop?.matches ? ".sidebar-user" : "#voiceDock");
+      if (anchor.previousElementSibling === dock) return;
+      const focused = dock.contains(document.activeElement) && document.activeElement;
+      anchor.before(dock);
+      if (focused) focused.focus({ preventScroll: true });
+    };
+    if (desktop?.matches) place();
+    desktop?.addEventListener?.("change", place);
+    $("#musicDockOpen").onclick = () => {
+      selectChannel("music");
+      sharedAudio?.focus({ preventScroll: true });
+    };
+    $("#musicDockToggle").onclick = toggleMusic;
+    $("#musicDockSeek").oninput = event => {
+      if (!sharedAudio || !canSeekAudio(sharedAudio)) return;
+      sharedAudio.currentTime = Math.min(sharedAudio.duration, Math.max(0, Number(event.currentTarget.value)));
+      syncMusicTime();
+    };
+    $("#musicDockClose").onclick = () => {
+      if (!sharedAudio) return;
+      sharedAudio.pause();
+      if (canSeekAudio(sharedAudio)) sharedAudio.currentTime = 0;
+      musicStarted = false;
+      renderMusicDock();
+      $("#workspace").focus({ preventScroll: true });
+    };
+  }
   function setMusicLibrary(open) {
     const toggle = $("#musicToggle");
     const insideLibrary = $("#musicLibrary").contains(document.activeElement);
@@ -1249,12 +1448,8 @@
       }
     }
     state.music = track;
-    const note = $("#homeNote-music");
-    if (note) {
-      note.textContent = track?.title ? `♫ ${track.title}` : roomNotes.music[3];
-      note.classList.toggle("playing", Boolean(track?.title));
-      note.title = track?.title || "";
-    }
+    updateRoomNote("music");
+    refreshDirectory?.();
     const details = track
       ? `<div class="current-track"><div><b>${esc(track.title)}</b><small>Shared by ${esc(track.submittedBy)}</small></div></div>`
       : '<div class="no-track"><b>Start the soundtrack</b><small>Pick a track or share a link.</small></div>';
@@ -1273,14 +1468,17 @@
       }
       if (/^[\w-]{11}$/.test(yt)) player = `<iframe class="embed-player" src="https://www.youtube-nocookie.com/embed/${encodeURIComponent(yt)}?rel=0" title="Shared YouTube player" allow="autoplay; encrypted-media; picture-in-picture" allowfullscreen></iframe>`;
       else if (/(^|\.)soundcloud\.com$/.test(url.hostname)) player = `<iframe class="embed-player" src="https://w.soundcloud.com/player/?url=${encodeURIComponent(url.href)}&auto_play=false" title="Shared SoundCloud player" allow="autoplay"></iframe>`;
-      else player = `<audio controls preload="metadata" aria-label="Shared audio player" src="${esc(url.href)}"></audio>`;
+      else player = `<audio controls preload="none" aria-label="Shared audio player" src="${esc(url.href)}"></audio>`;
     }
     // The POST response and live update can describe the same track. Keep the
     // mounted player for the same source so playback and controls stay intact.
     if (player !== displayedMusicPlayer) {
+      sharedAudio?.pause();
       $("#musicPlayer").innerHTML = player;
+      trackPlayback(player.startsWith("<audio") ? $("#musicPlayer").querySelector("audio") : null);
       displayedMusicPlayer = player;
     }
+    renderMusicDock();
   }
   async function shareOriginalTrack(id) {
     const original = originalTracks.find(([key]) => key === id);
@@ -1398,6 +1596,7 @@
     ["discover", "chat", "people", "voice"].forEach(name => $(`#${name}View`).classList.toggle("hidden", name !== view));
     $$('button[data-view]').forEach(button => { button.classList.toggle("active", button.dataset.view === view); button.setAttribute("aria-pressed", String(button.dataset.view === view)); });
     if (view === "voice" || previousView !== view) renderVoice();
+    renderMusicDock();
     recordNavigation();
     updateJumpLatest();
     if (view === "chat" && previousView !== "chat") {
@@ -1952,6 +2151,8 @@
   }
   function bind() {
     initMessageScrolling();
+    initMusicDock();
+    $("#searchOpen kbd").textContent = /Mac|iPhone|iPad/.test(navigator.userAgentData?.platform || navigator.platform) ? "⌘ K" : "Ctrl K";
     setMemberPanel(state.memberPanelOpen, false);
     $("#desktopMembers").onclick = () => setMemberPanel(!state.memberPanelOpen);
     $("#roomsButton").onclick = $("#phoneRooms").onclick = openRoomDirectory;

@@ -96,7 +96,9 @@
           <footer class="home-footer"><span id="discoverIdentity"></span><button id="discoverAccount" type="button">Sign in</button></footer>
         </div>
       </section>
-      <section id="chatView" class="chat-view hidden"><div class="chat-column"><div class="topic-strip"><span>✦</span><p id="topicText">A little hello can go a long way. Where are you joining us from?</p><div id="worldHistoryBar" class="world-history-bar hidden">
+      <section id="chatView" class="chat-view hidden"><div class="chat-column"><div id="topicStrip" class="topic-strip">
+          <div class="topic-art art-frame" aria-hidden="true"><span class="scene-art"></span></div>
+          <span aria-hidden="true">✦</span><p id="topicText">A little hello can go a long way. Where are you joining us from?</p><div id="worldHistoryBar" class="world-history-bar hidden">
           <span id="worldHistoryStatus" class="sr-only"></span>
           <button type="button" id="worldHistoryToggle" aria-describedby="worldHistoryStatus">Hide earlier texts</button>
         </div><button id="manageParty" class="hidden" type="button" aria-label="Manage your private party">Manage party</button><button id="followButton">✧ Follow</button></div>
@@ -159,6 +161,24 @@
             <div class="voice-tab-controls"><button id="voiceTabJoin" class="voice-join">Join voice</button><button id="voiceTabMute" class="voice-control hidden">Mute</button><button id="voiceTabDeafen" class="voice-control hidden">Deafen</button></div>
           </section>
         </div>
+      </section>
+      <section id="musicDock" class="music-dock hidden" aria-label="Music player">
+        <button type="button" id="musicDockOpen" class="music-dock-track" aria-label="Open Now Playing">
+          <span class="art-frame" data-scene="music" aria-hidden="true"><span class="scene-art"></span></span>
+          <span class="music-dock-copy"><b id="musicDockTitle"></b><small id="musicDockStatus"></small></span>
+        </button>
+        <button type="button" id="musicDockToggle" aria-label="Pause music" aria-controls="musicPlayer">
+          <svg aria-hidden="true" class="tc-icon pause-symbol" viewBox="0 0 24 24"><path d="M9 5v14M15 5v14"/></svg>
+          <svg aria-hidden="true" class="tc-icon play-symbol" viewBox="0 0 24 24"><path d="m7.5 5 11 7-11 7z"/></svg>
+        </button>
+        <div class="music-dock-seek">
+          <input type="range" id="musicDockSeek" min="0" max="1" step="0.1" value="0" aria-label="Seek in current track" aria-controls="musicPlayer">
+          <span id="musicDockTime" aria-hidden="true"></span>
+        </div>
+        <button type="button" id="musicDockClose" aria-label="Stop music and close player" title="Stop music and close player">
+          <svg aria-hidden="true" class="tc-icon" viewBox="0 0 24 24"><path d="m6 6 12 12M18 6 6 18"/></svg>
+        </button>
+        <span class="music-progress" aria-hidden="true"><i id="musicDockProgress"></i></span>
       </section>
       <div id="voiceDock" class="voice-dock hidden" aria-label="Active voice call">
         <span class="voice-dock-icon"><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M3 10v4m4-8v12m5-15v18m5-14v10m4-7v4"/></svg></span>

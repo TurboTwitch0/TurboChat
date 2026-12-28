@@ -150,11 +150,58 @@ async function readBody(req) {
   } catch { throw Object.assign(new Error("Invalid request body. Expected a JSON object."), { status: 400 }); }
 }
 function cookieHeader(token, req) { return `orbit_session=${encodeURIComponent(token)}; HttpOnly; SameSite=Lax; Path=/; Max-Age=2592000${req.socket.encrypted || process.env.COOKIE_SECURE === "true" ? "; Secure" : ""}`; }
-const mime = { ".html": "text/html; charset=utf-8", ".css": "text/css; charset=utf-8", ".js": "text/javascript; charset=utf-8", ".svg": "image/svg+xml", ".png": "image/png", ".jpg": "image/jpeg", ".wav": "audio/wav", ".ico": "image/x-icon" };
+const publicFiles = new Set(["/index.html", "/app.js", "/styles.css", "/brand.css", "/showcase.css"]);
+const mime = {
+  ".html": "text/html; charset=utf-8", ".css": "text/css; charset=utf-8", ".js": "text/javascript; charset=utf-8",
+  ".svg": "image/svg+xml", ".png": "image/png", ".jpg": "image/jpeg", ".webp": "image/webp",
+  ".woff2": "font/woff2", ".txt": "text/plain; charset=utf-8", ".wav": "audio/wav", ".ico": "image/x-icon"
+};
+function serveStatic(req, res, pathname) {
+  let requestPath;
+  try { requestPath = decodeURIComponent(pathname === "/" ? "/index.html" : pathname); }
+  catch { return sendJson(res, 400, { error: "Bad request path." }); }
+  // Match the public build. The local data store and project files are never assets.
+  if (!publicFiles.has(requestPath) && !/^\/(?:assets|media)\/[\w-][\w.-]*$/.test(requestPath)) {
+    return sendJson(res, 404, { error: "Not found." });
+  }
+  const file = path.join(root, requestPath);
+  const stat = fs.lstatSync(file, { throwIfNoEntry: false });
+  if (!stat?.isFile()) return sendJson(res, 404, { error: "Not found." });
+  const extension = path.extname(file);
+  const headers = {
+    "Content-Type": mime[extension] || "application/octet-stream",
+    "Content-Length": stat.size,
+    "Cache-Control": publicFiles.has(requestPath) ? "no-cache" : "public, max-age=300"
+  };
+  let section;
+  if (extension === ".wav") {
+    headers["Accept-Ranges"] = "bytes";
+    // Native players use byte ranges to determine duration and seek.
+    const range = /^bytes=(\d*)-(\d*)$/i.exec(req.headers.range?.trim() || "");
+    if (range && (range[1] || range[2])) {
+      const start = range[1] ? Number(range[1]) : Math.max(0, stat.size - Number(range[2]));
+      const end = range[1] && range[2] ? Math.min(Number(range[2]), stat.size - 1) : stat.size - 1;
+      if (start > end || start >= stat.size) {
+        res.writeHead(416, { "Content-Range": `bytes */${stat.size}`, "Accept-Ranges": "bytes" });
+        return res.end();
+      }
+      section = { start, end };
+      headers["Content-Range"] = `bytes ${start}-${end}/${stat.size}`;
+      headers["Content-Length"] = end - start + 1;
+    }
+  }
+  res.writeHead(section ? 206 : 200, headers);
+  if (req.method === "HEAD") return res.end();
+  const stream = fs.createReadStream(file, section);
+  res.once("close", () => stream.destroy());
+  stream.on("error", () => res.destroy()).pipe(res);
+}
 const server = http.createServer(async (req, res) => {
   res.setHeader("X-Content-Type-Options", "nosniff");
   res.setHeader("Referrer-Policy", "strict-origin-when-cross-origin");
-  const url = new URL(req.url, `http://${req.headers.host || "localhost"}`);
+  let url;
+  try { url = new URL(req.url, `http://${req.headers.host || "localhost"}`); }
+  catch { return sendJson(res, 400, { error: "Bad request URL." }); }
   const origin = req.headers.origin;
   if (origin) {
     try {
@@ -377,18 +424,7 @@ const server = http.createServer(async (req, res) => {
         eventFor(target, { type: "signal", room, from: peerId, signal: data.signal }); return sendJson(res, 202, { ok: true });
       }
     }
-    if (req.method === "GET" || req.method === "HEAD") {
-      const requestPath = decodeURIComponent(url.pathname === "/" ? "/index.html" : url.pathname);
-      const file = path.resolve(root, `.${requestPath}`);
-      if (!file.startsWith(`${root}${path.sep}`)) return sendJson(res, 403, { error: "Forbidden." });
-      let stat; try { stat = fs.statSync(file); } catch { return sendJson(res, 404, { error: "Not found." }); }
-      if (!stat.isFile()) return sendJson(res, 404, { error: "Not found." });
-      const assetName = path.basename(file);
-      const cache = ["index.html", "app.js", "styles.css"].includes(assetName) ? "no-cache" : "public, max-age=300";
-      res.writeHead(200, { "Content-Type": mime[path.extname(file)] || "application/octet-stream", "Content-Length": stat.size, "Cache-Control": cache });
-      if (req.method === "HEAD") return res.end();
-      fs.createReadStream(file).pipe(res); return;
-    }
+    if (req.method === "GET" || req.method === "HEAD") return serveStatic(req, res, url.pathname);
     return sendJson(res, 404, { error: "Unknown Orbit route." });
   } catch (error) {
     if (!res.headersSent) return sendJson(res, error.status || 500, { error: error.status ? error.message : "The server could not complete that request." });

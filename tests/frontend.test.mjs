@@ -124,6 +124,7 @@ function fixture({ history, storage = new Map(), request = () => undefined, redu
         },
         setAttribute: (name, value) => attributes.set(name, value),
         getAttribute: name => attributes.get(name),
+        removeAttribute: name => attributes.delete(name),
         addEventListener: (type, listener) => addListener(eventListeners, type, listener),
         focus() { this.focused = true; },
         setSelectionRange(start, end) { this.selectionStart = start; this.selectionEnd = end; },
@@ -143,6 +144,11 @@ function fixture({ history, storage = new Map(), request = () => undefined, redu
         set: value => { scrollTop = Math.max(0, Math.min(Number(value) || 0, node.scrollHeight - node.clientHeight)); }
       });
       if (selector === "#messageList") feedChildren(node);
+      if (selector === "#musicPlayer audio") {
+        node.paused = true; node.duration = 32; node.currentTime = 0; node.seekable = { length: 1 };
+        node.play = async () => { node.paused = false; node.dispatchEvent({ type: "play" }); };
+        node.pause = () => { node.paused = true; node.dispatchEvent({ type: "pause" }); };
+      }
       elements.set(selector, node);
     }
     return elements.get(selector);
@@ -155,7 +161,7 @@ function fixture({ history, storage = new Map(), request = () => undefined, redu
   const searchModes = ["rooms", "messages"].map(mode => {
     const tab = element(`[data-search-mode="${mode}"]`); tab.dataset.searchMode = mode; return tab;
   });
-  const directoryFilters = ["all", "unread", "following"].map(filter => {
+  const directoryFilters = ["all", "unread", "drafts", "following"].map(filter => {
     const button = element(`#roomDirectoryFilters [data-directory-filter="${filter}"]`); button.dataset.directoryFilter = filter; return button;
   });
   const context = vm.createContext({
@@ -176,7 +182,7 @@ function fixture({ history, storage = new Map(), request = () => undefined, redu
       addEventListener: (type, listener) => listeners.set(type, listener),
       fonts: { ready: fontReady.promise, addEventListener: (type, listener) => addListener(fontListeners, type, listener) }
     },
-    window: { addEventListener: (type, listener) => addListener(windowListeners, type, listener), matchMedia: () => ({ matches: reducedMotion }) }, navigator,
+    window: { addEventListener: (type, listener) => addListener(windowListeners, type, listener), matchMedia: query => ({ matches: query.includes("reduced-motion") && reducedMotion }) }, navigator,
     setTimeout: (callback, delay) => { timers.set(++timerId, callback); timerDelays.set(timerId, delay); return timerId; },
     clearTimeout: id => { timers.delete(id); timerDelays.delete(id); },
     setInterval: callback => { intervals.set(++timerId, callback); return timerId; },
@@ -2687,6 +2693,169 @@ test("Explore shows real unread counts, drafts and shared songs without replacin
   app.state.unread = {}; delete app.drafts.music;
   app.renderRoomList();
   assert.equal(badges.innerHTML, "");
+});
+
+test("Rooms filters include unfinished replies and text drafts for the resolved identity only", () => {
+  const { app, element } = fixture();
+  app.bind(); app.state.loading = false; app.chooseDrafts(null);
+  app.state.messages.global = [{ id: "hello", user: "Sky", text: "Source for a reply" }];
+  app.startReply("hello");
+  app.drafts.music = "Personal draft text"; app.drafts.travel = "  ";
+  app.drafts["orphan-room"] = "No longer a member";
+  const showDrafts = () => {
+    app.openRoomDirectory();
+    const filter = element('#roomDirectoryFilters [data-directory-filter="drafts"]');
+    element("#roomDirectoryFilters").onclick({ target: { closest: () => filter } });
+    assert.equal(filter.getAttribute("aria-pressed"), "true");
+    return element("#roomDirectoryResults").innerHTML;
+  };
+  const results = showDrafts();
+  assert.match(results, /data-directory-room="global"/);
+  assert.match(results, /data-directory-room="music"/);
+  assert.doesNotMatch(results, /Personal draft|Source for a reply|orphan-room|data-directory-room="travel"/);
+  app.closeModal(); app.cancelReply();
+  assert.doesNotMatch(showDrafts(), /data-directory-room="global"/);
+  app.closeModal(); app.chooseDrafts({ id: "someone-else" });
+  assert.doesNotMatch(showDrafts(), /data-directory-room=/);
+});
+
+test("room previews use visible public messages only and escape names and text", () => {
+  const { app, element, requests } = fixture();
+  app.bind(); app.chooseDrafts(null); app.state.loading = false;
+  app.state.parties = [{ type: "party", id: "party-a", name: "Friends" }];
+  app.state.messages["party-a"] = [{ id: "private", text: "Private text" }];
+  app.state.messages.global = [{ id: "older", text: "Hidden text", createdAt: "2026-01-01T00:00:00Z" }];
+  app.hideWorldHistory();
+  app.state.messages.travel = [
+    { id: "confirmed", text: "Beach <postcard>", user: "<Sam>" },
+    { id: "failed", text: "Failed text", failed: true },
+    { id: "pending", text: "Pending text", pending: true }
+  ];
+  app.openRoomDirectory();
+  const results = element("#roomDirectoryResults").innerHTML;
+  assert.match(results, /&lt;Sam&gt; · Beach &lt;postcard&gt;/);
+  assert.doesNotMatch(results, /Private text|Hidden text|Failed text|Pending text|<Sam>|<postcard>/);
+  assert.equal(requests.length, 0);
+});
+
+test("the open directory follows the current room and supports keyboard navigation through results", () => {
+  const { app, element } = fixture();
+  app.bind(); app.chooseDrafts(null); app.state.loading = false; app.state.view = "chat";
+  app.openRoomDirectory();
+  const input = element("#roomDirectorySearch"), results = element("#roomDirectoryResults");
+  app.addMessage("global", { id: "in-view", user: "Una", text: "A fresh postcard" });
+  assert.match(results.innerHTML, /Una · A fresh postcard/);
+  assert.ok(!app.state.unread.global);
+  const rows = ["global", "travel", "music"].map(id => element(`[data-directory-room="${id}"]`));
+  results.querySelectorAll = selector => selector === "[data-directory-room]" ? rows : [];
+  let prevented = 0;
+  const key = (target, key, extra) => (target === input ? input : results).onkeydown({
+    target, key, preventDefault() { prevented++; }, ...extra
+  });
+  key(input, "ArrowDown", { isComposing: true });
+  key(input, "ArrowUp", { shiftKey: true });
+  assert.equal(prevented, 0);
+  key(input, "ArrowDown"); assert.ok(rows[0].focused);
+  key(rows[0], "ArrowDown"); assert.ok(rows[1].focused);
+  key(rows[1], "End"); assert.ok(rows[2].focused);
+  input.focused = false;
+  key(rows[2], "ArrowDown"); assert.ok(input.focused);
+  rows[0].focused = false;
+  key(rows[2], "Home"); assert.ok(rows[0].focused);
+  assert.equal(prevented, 5);
+});
+
+test("marking all rooms read updates the sidebar and cards without changing drafts or the active chat", () => {
+  const { app, element } = fixture(); app.bind(); app.chooseDrafts(null); app.state.loading = false;
+  element("#messageInput").value = "Still typing"; app.saveDraft();
+  app.openRoomDirectory();
+  const mark = element("#directoryReadAll");
+  assert.ok(mark.classList.contains("hidden"));
+  app.addMessage("travel", { id: "post", user: "Sam", text: "Look at this!" });
+  app.addMessage("lounge", { id: "note", user: "Liz", text: "Anyone around?" });
+  assert.equal(mark.classList.contains("hidden"), false);
+  assert.equal(element("#homeNote-travel").textContent, "New from Sam");
+  assert.equal(element("#phoneRoomBadge").textContent, 2);
+  mark.onclick();
+  assert.equal(element("#phoneRoomBadge").textContent, "");
+  assert.equal(element("#homeNote-travel").textContent, "Travel and adventure");
+  assert.ok(mark.classList.contains("hidden"));
+  assert.equal(app.state.active, "global"); assert.equal(app.drafts.global, "Still typing");
+  assert.equal(app.state.messages.travel.length, 1);
+});
+
+test("jump to latest counts unique new arrivals while reading an illustrated conversation", () => {
+  const { app, element, flushFrames } = fixture();
+  app.bind(); app.chooseDrafts(null); app.state.loading = false; app.state.view = "chat";
+  app.state.messages.global = [{ id: "start", text: "First" }];
+  app.renderMessages(); flushFrames();
+  assert.equal(element("#topicStrip").dataset.scene, "global");
+  assert.equal(element("#messageInput").placeholder, "Message The World…");
+  app.pauseMessageFollow();
+  const jump = element("#jumpLatest");
+  for (const id of ["new", "new"]) app.addMessage("global", { id, text: "Hello" });
+  app.addMessage("music", { id: "track", text: "Another room" });
+  app.addMessage("global", { id: "snapshot", text: "Backfill" }, false);
+  assert.equal(jump.textContent, "1 new message ↓");
+  app.addMessage("global", { id: "another", text: "Another" });
+  assert.equal(jump.textContent, "2 new messages ↓");
+  jump.onclick(); flushFrames();
+  assert.equal(jump.textContent, "Jump to latest ↓");
+  assert.ok(jump.classList.contains("hidden"));
+  app.pauseMessageFollow(); app.addMessage("global", { id: "last", text: "Last" });
+  app.enterMessageRoom("travel"); assert.equal(app.messageFollow.newMessages, 0);
+});
+
+test("Explore starts the room audio on request and the compact controls preserve playback across views", async () => {
+  const { app, element } = fixture(); app.bind(); app.chooseDrafts(null); app.state.loading = false;
+  app.updateMusic({ title: "Midnight Arcade", url: "https://orbit.test/media/midnight-arcade.wav" });
+  const audio = element("#musicPlayer audio"), dock = element("#musicDock"), home = element("#playHomeMusic");
+  assert.ok(audio.paused && dock.classList.contains("hidden"));
+  assert.equal(home.getAttribute("aria-label"), "Play Midnight Arcade");
+  await home.onclick();
+  assert.equal(audio.paused, false); assert.equal(dock.classList.contains("hidden"), false);
+  assert.equal(home.getAttribute("aria-label"), "Pause Midnight Arcade");
+  audio.currentTime = 8; audio.dispatchEvent({ type: "timeupdate" });
+  assert.equal(element("#musicDockProgress").style.transform, "scaleX(0.25)");
+  assert.equal(element("#musicDockTime").textContent, "0:08");
+  const seek = element("#musicDockSeek"); seek.value = "16"; seek.dispatchEvent({ type: "input" });
+  assert.equal(audio.currentTime, 16);
+  app.setView("people"); await element("#musicDockToggle").onclick();
+  assert.equal(audio.paused, true); assert.equal(element("#musicDockStatus").textContent, "Paused");
+  await element("#musicDockToggle").onclick();
+  app.state.active = "music"; app.setView("chat");
+  assert.ok(dock.classList.contains("hidden")); assert.equal(audio.currentTime, 16); assert.equal(audio.paused, false);
+  app.setView("discover"); element("#musicDockClose").onclick();
+  assert.ok(dock.classList.contains("hidden") && audio.paused); assert.equal(audio.currentTime, 0);
+});
+
+test("changing a shared track stops the previous audio and stale events cannot re-open its player", async () => {
+  const { app, element } = fixture(); app.bind();
+  const track = { title: "Original", url: "https://orbit.test/media/slow-orbit.wav" };
+  app.updateMusic(track); await element("#playHomeMusic").onclick();
+  const audio = element("#musicPlayer audio");
+  app.updateMusic({ ...track, title: "New title" });
+  assert.equal(element("#musicDockTitle").textContent, "New title"); assert.equal(audio.paused, false);
+  app.updateMusic({ title: "Embedded", url: "https://youtu.be/aBcd_12-345" });
+  assert.ok(audio.paused); assert.ok(element("#playHomeMusic").classList.contains("hidden"));
+  await audio.play(); assert.ok(element("#musicDock").classList.contains("hidden"));
+});
+
+test("the compact player offers seeking only when the audio source supports it", async () => {
+  const { app, element } = fixture(); app.bind();
+  app.updateMusic({ title: "Radio", url: "https://orbit.test/live" });
+  const audio = element("#musicPlayer audio"), seek = element("#musicDockSeek");
+  audio.seekable.length = 0;
+  await element("#playHomeMusic").onclick();
+  assert.ok(seek.disabled);
+  seek.value = "17"; seek.dispatchEvent({ type: "input" });
+  assert.equal(audio.currentTime, 0);
+  audio.seekable.length = 1; audio.dispatchEvent({ type: "progress" });
+  assert.equal(seek.disabled, false);
+  assert.match(seek.getAttribute("aria-valuetext"), /of 0:32/);
+  audio.duration = Infinity; audio.dispatchEvent({ type: "durationchange" });
+  assert.ok(seek.disabled); assert.equal(seek.getAttribute("aria-valuetext"), undefined);
+  element("#musicDockClose").onclick(); assert.ok(audio.paused);
 });
 
 test("Back and Forward restore the room and draft without adding private values to history", async () => {

@@ -1,8 +1,16 @@
-# Orbit
+# TurboChat
 
-TurboChat's Orbit community keeps its existing Vercel frontend and Netlify API. The current interface includes room-specific drafts saved on this device, retry controls for failed messages, mobile conversation search, and keyboard-accessible account dialogs.
+[TurboChat](https://turbo-chat-five.vercel.app/) is a community chat with public rooms, private parties, servers, voice chat and shared music. Vercel serves the interface and forwards API requests to the existing Netlify service.
 
-The readable interface uses one layout stylesheet, `styles.css`, with a 16px default body/message size, natural wrapping, and normal-flow public room previews. Tablets give the conversation the full available column; compact screens keep room navigation, search and the composer accessible. Dialog headers stay visible while their content scrolls. The optional voice panel opens only when requested. Drafts, message recovery, account/session handling, search and voice keep their existing data and behavior.
+## Finding your way around
+
+- **Explore** shows five illustrated public rooms. Select a card to open the room. Use **Chat** to return to your last conversation and **People** to see who is online.
+- **Rooms** lets you filter by unread conversations, drafts or rooms you follow. Type a room, topic or server name and use the arrow keys and Enter to open a result. **Mark all read** clears unread badges and leaves drafts intact.
+- **Drafts** includes unsent text and unfinished replies for your current account or guest on this device. Previews use only visible messages already loaded from the five featured public rooms. Draft text, private conversations and hidden World history stay out of previews.
+- **Find a conversation** opens with ⌘K on Mac or Ctrl+K on Windows and Linux. On a phone, tap the search icon. If you're reading earlier messages, the jump button counts new arrivals and brings you back to the latest message.
+- **Now Playing** lets you start a built-in track or direct audio link from Explore. A compact player keeps the same audio playing across views. Use the track title to return to the full player. Desktop controls also support seeking when the source allows it. YouTube and SoundCloud use their own players inside Now Playing.
+
+## Conversation behavior
 
 The create-space menu works on phones and offers community servers, public rooms and private parties. Dismissing a pending creation keeps the accepted space available in your room list without changing your conversation or replacing a newer dialog. A late invitation also respects newer view or channel navigation. During the same visit, open a newly created private party and select Invite to party to recover its invitation; its invite code stays in memory and clears when the account changes. Late results from a previous sign-in session cannot enter the current session. Profile privacy controls can remove an unused account only after password confirmation. A new private party can be removed only by its registered owner when it has no other members or their messages; legacy and shared spaces are protected. Account deletion is refused while messages or server/private-party memberships remain. Local deletion markers are kept in `data/deletions.json`, so retain the whole data directory when backing up the app.
 
@@ -30,7 +38,7 @@ Then open `http://localhost:3001`. The command starts the page, API, events, and
 
 Run `npm ci`, `npm test`, and `npm run build` before publishing. Tests use isolated local data and in-memory hosted storage, and never create production accounts or send production messages. They cover sign-in errors, session persistence, expiry and logout revocation, private room access, room-switching races, drafts, failed sends, and IME input. Sessions last up to 30 days and local sessions survive server restarts; passwords are stored as salted hashes.
 
-The standalone Node server uses built-in modules; the hosted Netlify API uses `@netlify/blobs`. `data/orbit.json` is created as people use local chat. Keep that folder on persistent storage to retain accounts, rooms, parties, messages, and shared music. The header starts at a configured baseline of 1,428 registered members toward the 1,500 community goal; live presence is counted separately. This starting count is not marketing evidence of verified active users.
+The standalone Node server uses built-in modules. The hosted Netlify API uses `@netlify/blobs`. Local chat creates `data/orbit.json`. Keep that folder on persistent storage to retain accounts, rooms, parties, messages and shared music. The header's online count comes from live presence. The local static server serves only the web app, assets and media, with HTTP byte ranges for seeking in the bundled audio.
 
 The Now Playing room has four computer-generated originals: retro pop, synthwave, dream pop, and ambient pop. Run `npm run music:generate` to recreate the bundled tracks. Share an original or a YouTube, SoundCloud, or direct audio link, then press Play to listen. A repeated confirmation for the same source keeps your current playback. A successful share clears the form if you haven't edited it while waiting.
 
