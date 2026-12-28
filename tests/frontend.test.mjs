@@ -8,7 +8,7 @@ const source = await readFile(new URL("../app.js", import.meta.url), "utf8");
 const entry = "bind(); renderMessages(); updateIdentity(); start();";
 assert.ok(source.includes(entry), "The test harness must replace only the application startup.");
 // Expose functions in the test-only copy; production does not export internals.
-const testSource = source.replace(entry, "globalThis.app = { state, drafts, openRoomDirectory, setMemberPanel, formatMessageText, insertComposerEmoji, emojiPicker, toggleReaction, copyMessage, canManageParty, partyDeletionModal, accountDeletionModal, profileModal, replyDrafts, startReply, cancelReply, jumpToMessage, renderMessage, chooseDrafts, addMessage, setView, renderRoomList, saveDraft, restoreDraft, selectChannel, pollUpdates, sendMessage, receiveLiveEvent, typingPeers, bind, renderMessages, renderVoice, setConnected, loadChannel, bootstrap, scrollBehavior, renderShowcase, selectShowcase, showcaseKeydown, messageFollow, scrollToLatest, scheduleBottomScroll, handleFeedScroll, pauseMessageFollow, initMessageScrolling, enterMessageRoom, visibleMessages, hideWorldHistory, restoreWorldHistory, api, authModal, refreshIdentity, start, signOut, roomForm, createServerModal, addServerChannelModal, closeModal, inviteGeneral, inviteCreated };");
+const testSource = source.replace(entry, "globalThis.app = { state, drafts, openRoomDirectory, setMemberPanel, formatMessageText, insertComposerEmoji, emojiPicker, toggleReaction, copyMessage, canManageParty, partyDeletionModal, accountDeletionModal, profileModal, replyDrafts, startReply, cancelReply, jumpToMessage, renderMessage, chooseDrafts, addMessage, setView, renderRoomList, saveDraft, restoreDraft, selectChannel, pollUpdates, sendMessage, receiveLiveEvent, typingPeers, bind, renderMessages, renderVoice, setConnected, loadChannel, bootstrap, scrollBehavior, renderShowcase, selectShowcase, showcaseKeydown, messageFollow, scrollToLatest, scheduleBottomScroll, handleFeedScroll, pauseMessageFollow, initMessageScrolling, enterMessageRoom, visibleMessages, hideWorldHistory, restoreWorldHistory, api, authModal, refreshIdentity, start, signOut, roomForm, createServerModal, addServerChannelModal, closeModal, inviteGeneral, inviteCreated, updateMusic };");
 
 // Response metadata is a fixture-only wrapper; application payloads stay unchanged.
 const mockHttp = (data, options = {}) => ({ fixtureResponse: { data, status: 200, ...options } });
@@ -19,7 +19,7 @@ function deferred() {
   return { promise, resolve, reject };
 }
 
-function fixture({ storage = new Map(), request = () => undefined, reducedMotion = false, storageBlocked = false, locationSearch = "", replySupport = true, deliverySupport = false, navigator = {}, copy = () => false } = {}) {
+function fixture({ history, storage = new Map(), request = () => undefined, reducedMotion = false, storageBlocked = false, locationSearch = "", replySupport = true, deliverySupport = false, navigator = {}, copy = () => false } = {}) {
   const elements = new Map(), requests = [], timers = new Map(), timerDelays = new Map(), intervals = new Map(), listeners = new Map(), historyChanges = [];
   const frames = new Map(), windowListeners = new Map(), fontListeners = new Map(), resizeObservers = [], fontReady = deferred();
   let timerId = 0, frameId = 0;
@@ -116,6 +116,7 @@ function fixture({ storage = new Map(), request = () => undefined, reducedMotion
       const node = {
         value: "", textContent: "", innerHTML: "", style: {}, dataset: {}, isConnected: true,
         scrollHeight: 180, clientHeight: 120, disabled: false,
+        contains(child) { return child === this; },
         classList: {
           add: name => classes.add(name), remove: name => classes.delete(name),
           contains: name => classes.has(name),
@@ -159,7 +160,7 @@ function fixture({ storage = new Map(), request = () => undefined, reducedMotion
   });
   const context = vm.createContext({
     location: { hostname: "orbit.test", protocol: "https:", port: "", origin: "https://orbit.test", pathname: "/", search: locationSearch },
-    history: { replaceState: (...args) => historyChanges.push(args) },
+    history: history || { replaceState: (...args) => historyChanges.push(args) },
     localStorage: { getItem: key => storage.get(key) ?? null, setItem: (key, value) => { if (storageBlocked) throw new Error("Browser storage is unavailable"); storage.set(key, value); } },
     crypto: { randomUUID }, URL, URLSearchParams, console, Event, AbortController, btoa, atob,
     document: {
@@ -728,7 +729,7 @@ test("dismissed accepted party invitations remain available only to the current 
   assert.equal(JSON.parse(atob(link.searchParams.get("invite"))).inviteCode, "recoverable-private-code");
   assert.equal([...storage.values()].some(value => value.includes("recoverable-private-code")), false, "Private invite capabilities must not be persisted");
   app.closeModal(); element("#peopleInvite").onclick();
-  assert.match(element("#modalRoot").innerHTML, /Invite someone to Orbit/, "People invite keeps its general-site destination");
+  assert.match(element("#modalRoot").innerHTML, /Invite someone to TurboChat/, "People invite keeps its general-site destination");
   app.closeModal(); await app.refreshIdentity({ id: "next-invite-owner", name: "Next identity" }, true);
   app.state.parties = [created]; await app.selectChannel(created.id);
   assert.equal(element("#partyInvite").classList.contains("hidden"), true, "An old identity's invite cannot reappear");
@@ -1210,7 +1211,7 @@ test("sending while reading history resumes following through optimistic and acc
   assert.doesNotMatch(element("#messageList").innerHTML, /Sending…/);
 });
 
-test("the first successful World history load starts clean once, keeps new arrivals, and remembers Restore across reload", async () => {
+test("World shows earlier messages on first visit, keeps new arrivals after explicit Hide, and remembers Restore across reload", async () => {
   const old = [{ id: "initial-world-history", text: "Earlier shared World text", createdAt: "2026-10-27T12:00:00Z" }];
   const fresh = { id: "after-initial-view", text: "A new arrival after the clean view", createdAt: "2026-10-27T12:00:01Z" };
   for (const method of ["bootstrap", "loadChannel"]) {
@@ -1220,6 +1221,11 @@ test("the first successful World history load starts clean once, keeps new arriv
     const loading = method === "bootstrap" ? app.bootstrap() : app.loadChannel("global");
     assert.notEqual(JSON.parse(storage.get("orbit.chat.v3") || "{}").worldHistoryInitialized, true);
     response.resolve({ messages: old }); await loading;
+    assert.deepEqual([...app.visibleMessages("global")].map(item => item.id), [old[0].id]);
+    assert.match(element("#messageList").innerHTML, /Earlier shared World text/);
+    assert.equal(element("#worldHistoryToggle").textContent, "Hide earlier texts");
+    assert.equal(JSON.parse(storage.get("orbit.chat.v3")).worldHistoryReset, null);
+    element("#worldHistoryToggle").onclick();
     assert.equal(app.visibleMessages("global").length, 0);
     assert.equal(app.state.messages.global.length, 1);
     assert.match(element("#messageList").innerHTML, /fresh view/i);
@@ -2609,4 +2615,101 @@ test("delivery recovery clears only its own warning and preserves newer unrelate
   await app.loadChannel("global");
   assert.equal(app.state.messages.global.length, 1); assert.equal(element("#toast").textContent, notice);
   assert.equal(element("#toast").classList.contains("show"), true);
+});
+
+test("Explore opens five real rooms and swiping previews the right voice destination without joining", () => {
+  const { app, element, requests } = fixture();
+  app.bind(); app.chooseDrafts(null);
+  const rooms = [...element("#homeRooms").innerHTML.matchAll(/data-channel="([^"]+)"/g)].map(match => match[1]);
+  assert.deepEqual(rooms, ["global", "music", "travel", "makers", "lounge"]);
+  assert.match(element("#showcaseCards").innerHTML, /assets\/orbit-home\.webp/);
+  const stage = element("#roomShowcase"), swipe = (x, y, button = false) => {
+    stage.onpointerdown({ pointerType: "touch", pointerId: 1, isPrimary: true, clientX: 180, clientY: 60, target: { closest: () => button } });
+    stage.onpointerup({ pointerId: 1, clientX: 180 + x, clientY: 60 + y });
+  };
+  swipe(-60, 100); swipe(-110, 0, true);
+  assert.equal(element("#showcaseOpen").dataset.channel, "global");
+  swipe(-85, 4);
+  assert.equal(element("#showcaseOpen").dataset.channel, "music");
+  assert.equal(element("#showcaseVoice").dataset.voiceRoom, "music");
+  assert.equal(element("#showcaseVoice").getAttribute("aria-label"), "Voice chat in Now Playing");
+  assert.equal(app.state.active, "global");
+  assert.equal(requests.length, 0);
+  app.renderRoomList();
+  assert.match(element("#serverList").innerHTML, /data-create-server/);
+  assert.match(element("#serverList").innerHTML, /data-create-party/);
+  assert.doesNotMatch(element("#spaceList").innerHTML, /aria-current/);
+  app.setView("chat"); app.renderRoomList();
+  assert.match(element("#spaceList").innerHTML, /data-channel="global" aria-current="true"/);
+});
+
+test("the conversation finder offers destinations immediately and handles keyboard navigation", () => {
+  const { app, element, requests } = fixture();
+  app.bind(); app.state.active = "travel"; element("#searchOpen").onclick();
+  const input = element("#searchInput"), results = element("#searchResults");
+  assert.equal(results.innerHTML.match(/data-search-room="([^"]+)"/)?.[1], "travel");
+  assert.match(results.innerHTML, /The Slow Lounge/);
+  input.value = "music"; input.oninput();
+  assert.match(results.innerHTML, /data-search-room="music"/);
+  const room = element("#result"), clicks = [];
+  room.click = () => clicks.push("music");
+  results.querySelectorAll = () => [room];
+  input.onkeydown({ target: input, key: "ArrowDown", preventDefault() {} });
+  assert.equal(room.focused, true);
+  results.onkeydown({ target: room, key: "ArrowUp", preventDefault() {} });
+  assert.equal(input.focused, true);
+  input.onkeydown({ key: "Enter", target: input, isComposing: true });
+  assert.equal(clicks.length, 0);
+  input.onkeydown({ key: "Enter", target: input, preventDefault() {} });
+  assert.deepEqual(clicks, ["music"]);
+  assert.equal(requests.length, 0, "room suggestions are local");
+});
+
+test("Explore shows real unread counts, drafts and shared songs without replacing room cards", () => {
+  const { app, element } = fixture();
+  app.bind(); app.chooseDrafts(null); app.state.loading = false;
+  app.setView("discover");
+  const cards = element("#homeRooms").innerHTML;
+  app.state.unread.music = 5;
+  app.drafts.music = "Listening now";
+  app.renderRoomList();
+  assert.match(element("#spaceList").innerHTML, /<small class="space-indicators">.*?draft-mark.*?unread-badge.*?<\/small>/,
+    "the sidebar keeps multiple badges together below the full room name");
+  const badges = element("#homeBadges-music");
+  assert.match(badges.innerHTML, /Draft saved/);
+  assert.match(badges.innerHTML, /5 unread messages/);
+  assert.equal(element("#homeBadges-global").innerHTML, "");
+  app.updateMusic({ title: "<Midnight Arcade>", url: "https://orbit.test/media/midnight-arcade.wav" });
+  assert.equal(element("#homeNote-music").textContent, "♫ <Midnight Arcade>");
+  assert.equal(element("#homeRooms").innerHTML, cards);
+  app.updateMusic(null);
+  assert.equal(element("#homeNote-music").textContent, "Share your soundtrack");
+  app.state.unread = {}; delete app.drafts.music;
+  app.renderRoomList();
+  assert.equal(badges.innerHTML, "");
+});
+
+test("Back and Forward restore the room and draft without adding private values to history", async () => {
+  const entries = [], history = {
+    state: null,
+    replaceState(data, ...args) { this.state = data; entries[entries.length ? entries.length - 1 : 0] = data; assert.equal(args.length, 1); },
+    pushState(data, ...args) { this.state = data; entries.push(data); assert.equal(args.length, 1); }
+  };
+  const { app, element, windowEvent } = fixture({ history });
+  app.bind(); app.state.profile = { id: "river", name: "River" }; app.chooseDrafts(app.state.profile);
+  app.state.loading = false; app.setView("discover"); await app.selectChannel("makers");
+  element("#messageInput").value = "My poster"; app.saveDraft();
+  app.setView("people"); await app.selectChannel("music");
+  assert.deepEqual(entries.map(e => e.turboChat.view), ["discover", "chat", "people", "chat"]);
+  assert.doesNotMatch(JSON.stringify(entries), /My poster|river/i);
+  history.state = entries[1]; windowEvent("popstate", { state: history.state });
+  assert.equal(app.state.active, "makers");
+  assert.equal(element("#messageInput").value, "My poster");
+  assert.equal(entries.length, 4);
+  history.state = entries[2]; windowEvent("popstate", { state: history.state });
+  assert.equal(app.state.view, "people");
+  app.chooseDrafts(null);
+  windowEvent("popstate", { state: entries[1] });
+  assert.equal(app.state.view, "discover");
+  assert.equal(element("#messageInput").value, "");
 });
